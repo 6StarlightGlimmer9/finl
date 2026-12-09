@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '令牌 ID',
   user_id BIGINT NOT NULL COMMENT '所属用户 ID',
   token_hash VARCHAR(128) NOT NULL UNIQUE COMMENT '令牌 SHA-256 哈希，不存明文',
+  scope ENUM('USER','ADMIN') NOT NULL DEFAULT 'USER' COMMENT '令牌作用域：普通会话 / 管理员会话',
   expires_at TIMESTAMP NOT NULL COMMENT '过期时间，默认 7 天',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '签发时间',
   KEY idx_auth_tokens_user (user_id),
@@ -261,6 +262,12 @@ ALTER TABLE reviews MODIFY score INT NOT NULL COMMENT '作者打分 1–10';
 ALTER TABLE users MODIFY password VARCHAR(255) NOT NULL COMMENT '明文密码（演示库，未加密）';
 ALTER TABLE anime MODIFY pv_url VARCHAR(500) COMMENT '预览地址（Bilibili 视频 / 番剧链接 / BV、av 号），后台可修改';
 ALTER TABLE community_items MODIFY base_count INT NOT NULL DEFAULT 0 COMMENT '展示基数（与真实成员 / 回复数相加后展示）';
+
+-- 2.2.3 auth_tokens 增加 scope 列（管理员会话隔离；旧令牌一律降级为普通会话）
+SET @has_token_scope = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'auth_tokens' AND column_name = 'scope');
+SET @sql = IF(@has_token_scope = 0, 'ALTER TABLE auth_tokens ADD COLUMN scope ENUM(''USER'',''ADMIN'') NOT NULL DEFAULT ''USER'' COMMENT ''令牌作用域：普通会话 / 管理员会话'' AFTER token_hash', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+UPDATE auth_tokens SET scope = 'USER' WHERE scope IS NULL OR scope = '';
 
 -- 2.3 修正历史空角色
 UPDATE users SET role = 'USER' WHERE role IS NULL OR role = '';

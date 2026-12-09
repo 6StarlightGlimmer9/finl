@@ -1,12 +1,11 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Bell, ChevronRight, LogIn, LogOut, Moon, PenLine, Play, Search, ShieldCheck, Star, Sun, UserRound, Users, X } from 'lucide-vue-next'
+import { Bell, ChevronRight, LogIn, LogOut, Moon, PenLine, Play, Search, Star, Sun, UserRound, Users, X } from 'lucide-vue-next'
 import AnimeDetailView from './views/AnimeDetailView.vue'
 import AnimeListView from './views/AnimeListView.vue'
 import CommunityView from './views/CommunityView.vue'
 import ReviewsView from './views/ReviewsView.vue'
 import ProfileView from './views/ProfileView.vue'
-import AdminView from './views/AdminView.vue'
 import SearchView from './views/SearchView.vue'
 import WatchlistView from './views/WatchlistView.vue'
 import { apiFetch, apiJson, clearStoredUser, getStoredUser, setStoredUser } from './api'
@@ -78,12 +77,11 @@ function syncPage() {
   const params = new URLSearchParams(query || '')
   currentPage.value = path === '/anime' ? (params.get('type') === 'movie' ? '电影' : '番剧')
     : path === '/detail' ? '详情' : path === '/reviews' ? '漫评' : path === '/community' ? '社群'
-      : path === '/profile' ? '个人中心' : path === '/admin' ? '管理员后台' : path === '/search' ? '搜索'
+      : path === '/profile' ? '个人中心' : path === '/search' ? '搜索'
         : path === '/watchlist' ? '片单' : '首页'
   if (path === '/anime') activeCategory.value = params.get('category') || (params.get('type') === 'movie' ? '电影' : '番剧')
   if (path === '/') activeCategory.value = '番剧'
   const storedUser = getStoredUser()
-  if (currentPage.value === '管理员后台' && storedUser?.role !== 'ADMIN') currentPage.value = '首页'
   if (['个人中心', '片单'].includes(currentPage.value) && !storedUser) currentPage.value = '首页'
 }
 function handleHashChange() {
@@ -160,7 +158,7 @@ async function logout() {
 function handleAuthExpired() {
   isLoggedIn.value = false
   currentUser.value = { username: '放映室用户', nickname: '放映室用户', role: 'USER' }
-  if (currentPage.value === '管理员后台' || currentPage.value === '个人中心') navigate('首页')
+  if (currentPage.value === '个人中心') navigate('首页')
 }
 function handleLoginRequired(event) {
   isRegisterMode.value = false
@@ -168,7 +166,6 @@ function handleLoginRequired(event) {
   isLoginOpen.value = true
 }
 function openProfile() { isProfileMenuOpen.value = false; window.location.hash = '/profile' }
-function openAdmin() { isProfileMenuOpen.value = false; window.location.hash = '/admin' }
 function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
   localStorage.setItem('screenroom-theme', theme.value)
@@ -231,9 +228,8 @@ onUnmounted(() => {
         <div v-else class="avatar-wrap" @mouseenter="isProfileMenuOpen = true" @mouseleave="isProfileMenuOpen = false">
           <button class="avatar" title="个人菜单">{{ (currentUser.nickname || currentUser.username).slice(0, 1) }}</button>
           <div v-if="isProfileMenuOpen" class="profile-menu">
-            <div class="menu-user"><b>{{ currentUser.nickname || currentUser.username }}</b><small>{{ currentUser.role === 'ADMIN' ? '管理员 · 全站管理权限' : '放映室用户 · 真实评分成员' }}</small></div>
+            <div class="menu-user"><b>{{ currentUser.nickname || currentUser.username }}</b><small>放映室用户 · 真实评分成员</small></div>
             <button @click="openProfile"><UserRound :size="15" /> 个人中心 <ChevronRight :size="15" /></button>
-            <button v-if="currentUser.role === 'ADMIN'" @click="openAdmin"><ShieldCheck :size="15" /> 管理员后台 <ChevronRight :size="15" /></button>
             <hr />
             <button @click="logout"><LogOut :size="15" /> 退出登录</button>
           </div>
@@ -313,7 +309,6 @@ onUnmounted(() => {
       <ReviewsView v-else-if="currentPage === '漫评'" />
       <CommunityView v-else-if="currentPage === '社群'" />
       <ProfileView v-else-if="currentPage === '个人中心'" @logout="logout" />
-      <AdminView v-else-if="currentPage === '管理员后台'" />
       <SearchView v-else-if="currentPage === '搜索'" />
       <WatchlistView v-else-if="currentPage === '片单'" />
     </main>

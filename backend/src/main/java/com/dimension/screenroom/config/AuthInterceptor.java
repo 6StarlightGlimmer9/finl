@@ -2,6 +2,7 @@ package com.dimension.screenroom.config;
 
 import com.dimension.screenroom.domain.AuthToken;
 import com.dimension.screenroom.domain.Role;
+import com.dimension.screenroom.domain.TokenScope;
 import com.dimension.screenroom.domain.User;
 import com.dimension.screenroom.repository.AuthTokenRepository;
 import com.dimension.screenroom.util.PasswordUtil;
@@ -47,8 +48,9 @@ public class AuthInterceptor implements HandlerInterceptor {
         request.setAttribute("currentUser", user);
         request.setAttribute("authToken", token);
 
-        if (path.startsWith("/api/admin/") && user.role != Role.ADMIN) {
-            writeError(response, 403, "需要管理员权限");
+        if (path.startsWith("/api/admin/")
+                && (user.role != Role.ADMIN || token.scope != TokenScope.ADMIN)) {
+            writeError(response, 403, "需要管理员登录");
             return false;
         }
         return true;
@@ -57,6 +59,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     private boolean isPublic(String path, String method) {
         if (path.equals("/api") || path.equals("/api/")) return true;
         if (path.equals("/api/auth/login") || path.equals("/api/auth/register")) return true;
+        if (path.equals("/api/admin/login")) return true;
         if (path.equals("/api/anime") || path.equals("/api/search") || path.equals("/api/community")) return true;
         if ("GET".equals(method) && (path.equals("/api/reviews") || path.equals("/api/bilibili/resolve")
                 || path.matches("/api/community/topics/\\d+"))) return true;

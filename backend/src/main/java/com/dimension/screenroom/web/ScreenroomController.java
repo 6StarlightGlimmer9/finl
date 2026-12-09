@@ -123,7 +123,26 @@ public class ScreenroomController {
         if (!passwordOk) {
             return ResponseEntity.status(401).body(Map.of("message", "账号或密码错误"));
         }
-        return ResponseEntity.ok(issueToken(user));
+        return ResponseEntity.ok(issueToken(user, TokenScope.USER));
+    }
+
+    @PostMapping("/admin/login")
+    public ResponseEntity<?> adminLogin(@Valid @RequestBody LoginRequest request) {
+        User user = userRepository.findByUsernameOrEmail(request.username, request.username).orElse(null);
+        boolean passwordOk = false;
+        if (user != null) {
+            passwordOk = request.password.equals(user.password);
+            if (!passwordOk && user.password != null && user.password.indexOf('$') > 0) {
+                passwordOk = PasswordUtil.matches(request.password, user.password);
+            }
+        }
+        if (!passwordOk) {
+            return ResponseEntity.status(401).body(Map.of("message", "账号或密码错误"));
+        }
+        if (user.role != Role.ADMIN) {
+            return ResponseEntity.status(403).body(Map.of("message", "需要管理员权限"));
+        }
+        return ResponseEntity.ok(issueToken(user, TokenScope.ADMIN));
     }
 
     @PostMapping("/auth/register")
@@ -141,7 +160,7 @@ public class ScreenroomController {
         user.password = request.password;
         user.role = Role.USER;
         userRepository.save(user);
-        return ResponseEntity.ok(issueToken(user));
+        return ResponseEntity.ok(issueToken(user, TokenScope.USER));
     }
 
     @PostMapping("/auth/logout")
@@ -701,14 +720,129 @@ public class ScreenroomController {
         return toAnimeResponse(anime);
     }
 
-    private AuthResponse issueToken(User user) {
+    @GetMapping("/admin/reviews")
+    @Transactional(readOnly = true)
+    public List<ReviewResponse> adminReviews() {
+        return reviewRepository.findAll().stream()
+                .sorted((left, right) -> compareCreated(right, left))
+                .map(item -> toReviewResponse(item, null)).collect(Collectors.toList());
+    }
+
+    @DeleteMapping("/admin/reviews/{reviewId}")
+    @Transactional
+    public ResponseEntity<?> deleteReview(@PathVariable Long reviewId) {
+        if (!reviewRepository.existsById(reviewId)) return ResponseEntity.status(404).body(Map.of("message", "漫评不存在"));
+        reviewLikeRepository.findAll().stream()
+                .filter(like -> like.review != null && like.review.id.equals(reviewId))
+                .forEach(reviewLikeRepository::delete);
+        reviewRepository.deleteById(reviewId);
+        return ResponseEntity.ok(Map.of("message", "漫评已删除"));
+    }
+
+    @GetMapping("/admin/community")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminCommunity() {
+        Map<String, Object> result = new HashMap<>();
+        result.put("topics", communityItemRepository.findByKindOrderByCreatedAtDesc(CommunityItemKind.TOPIC)
+                .stream().map(item -> toCommunityItemMap(item, null)).collect(Collectors.toList()));
+        result.put("groups", communityItemRepository.findByKindOrderByCreatedAtDesc(CommunityItemKind.GROUP)
+                .stream().map(item -> toCommunityItemMap(item, null)).collect(Collectors.toList()));
+        result.put("events", communityItemRepository.findByKindOrderByCreatedAtDesc(CommunityItemKind.EVENT)
+                .stream().map(item -> toCommunityItemMap(item, null)).collect(Collectors.toList()));
+        result.put("posts", topicPostRepository.findAll().stream()
+                .sorted((left, right) -> {
+                    Instant a = left.createdAt == null ? Instant.EPOCH : left.createdAt;
+                    Instant b = right.createdAt == null ? Instant.EPOCH : right.createdAt;
+                    return b.compareTo(a);
+                })
+                .map(this::toAdminTopicPostMap).collect(Collectors.toList()));
+        return result;
+    }
+
+    @DeleteMapping("/admin/community/{itemId}")
+    @Transactional
+    public ResponseEntity<?> deleteCommunityItem(@PathVariable Long itemId) {
+        if (!communityItemRepository.existsById(itemId)) return ResponseEntity.status(404).body(Map.of("message", "社群内容不存在"));
+        topicPostRepository.findByItemIdOrderByCreatedAtAsc(itemId).forEach(topicPostRepository::delete);
+        communityItemMemberRepository.findAll().stream()
+                .filter(member -> member.item != null && member.item.id.equals(itemId))
+                .forEach(communityItemMemberRepository::delete);
+        communityItemRepository.deleteById(itemId);
+        return ResponseEntity.ok(Map.of("message", "社群内容已删除"));
+    }
+
+    @DeleteMapping("/admin/community/posts/{postId}")
+    @Transactional
+    public ResponseEntity<?> deleteTopicPost(@PathVariable Long postId) {
+        if (!topicPostRepository.existsById(postId)) return ResponseEntity.status(404).body(Map.of("message", "回复不存在"));
+        topicPostRepository.deleteById(postId);
+        return ResponseEntity.ok(Map.of("message", "回复已删除"));
+    }
+
+    @GetMapping("/admin/genres")
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> adminGenres() {
+        List<Anime> animes = animeRepository.findAll();
+        return genreRepository.findAll().stream().map(genre -> {
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", genre.id);
+            row.put("name", genre.name);
+            row.put("count", animes.stream().filter(anime -> anime.genres != null && anime.genres.contains(genre)).count());
+            return row;
+        }).sorted((left, right) -> Long.compare((Long) right.get("count"), (Long) left.get("count")))
+                .collect(Collectors.toList());
+    }
+
+    @PostMapping("/admin/genres")
+    @Transactional
+    public Map<String, Object> createGenre(@Valid @RequestBody GenreNameRequest request) {
+        String name = request.name.trim();
+        if (genreRepository.findByName(name).isPresent()) throw new IllegalArgumentException("标签已存在");
+        Genre genre = new Genre();
+        genre.name = name;
+        genreRepository.save(genre);
+        Map<String, Object> row = new HashMap<>();
+        row.put("id", genre.id);
+        row.put("name", genre.name);
+        row.put("count", 0);
+        return row;
+    }
+
+    @PutMapping("/admin/genres/{genreId}")
+    @Transactional
+    public Map<String, Object> renameGenre(@PathVariable Long genreId, @Valid @RequestBody GenreNameRequest request) {
+        Genre genre = genreRepository.findById(genreId).orElseThrow(() -> new IllegalArgumentException("标签不存在"));
+        String name = request.name.trim();
+        genreRepository.findByName(name).filter(other -> !other.id.equals(genreId))
+                .ifPresent(other -> { throw new IllegalArgumentException("标签已存在"); });
+        genre.name = name;
+        genreRepository.save(genre);
+        Map<String, Object> row = new HashMap<>();
+        row.put("id", genre.id);
+        row.put("name", genre.name);
+        return row;
+    }
+
+    @DeleteMapping("/admin/genres/{genreId}")
+    @Transactional
+    public ResponseEntity<?> deleteGenre(@PathVariable Long genreId) {
+        Genre genre = genreRepository.findById(genreId).orElseThrow(() -> new IllegalArgumentException("标签不存在"));
+        boolean referenced = animeRepository.findAll().stream()
+                .anyMatch(anime -> anime.genres != null && anime.genres.stream().anyMatch(item -> item.id.equals(genreId)));
+        if (referenced) return ResponseEntity.badRequest().body(Map.of("message", "该标签仍被作品引用，不能删除"));
+        genreRepository.delete(genre);
+        return ResponseEntity.ok(Map.of("message", "标签已删除"));
+    }
+
+    private AuthResponse issueToken(User user, TokenScope scope) {
         String rawToken = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         AuthToken token = new AuthToken();
         token.user = user;
+        token.scope = scope;
         token.tokenHash = PasswordUtil.hashToken(rawToken);
         token.expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
         authTokenRepository.save(token);
-        return new AuthResponse(rawToken, user.id, user.username, user.nickname, user.role.name(), token.expiresAt.toString());
+        return new AuthResponse(rawToken, user.id, user.username, user.nickname, user.role.name(), scope.name(), token.expiresAt.toString());
     }
 
     private Map<String, Object> userView(User user) {
@@ -868,6 +1002,13 @@ public class ScreenroomController {
         return row;
     }
 
+    private Map<String, Object> toAdminTopicPostMap(TopicPost post) {
+        Map<String, Object> row = toTopicPostMap(post);
+        row.put("itemId", post.item == null ? null : post.item.id);
+        row.put("topicTitle", post.item == null ? null : post.item.title);
+        return row;
+    }
+
     private List<Map<String, Object>> reviewWriters() {
         Map<Long, List<Review>> byUser = reviewRepository.findAll().stream()
                 .collect(Collectors.groupingBy(item -> item.user.id));
@@ -995,6 +1136,10 @@ public class ScreenroomController {
         @NotNull public List<String> genres;
     }
 
+    public static class GenreNameRequest {
+        @NotBlank public String name;
+    }
+
     public static class AnimeRequest {
         @NotBlank public String title;
         public String originalTitle;
@@ -1013,14 +1158,16 @@ public class ScreenroomController {
         public final String username;
         public final String nickname;
         public final String role;
+        public final String scope;
         public final String expiresAt;
 
-        public AuthResponse(String token, Long userId, String username, String nickname, String role, String expiresAt) {
+        public AuthResponse(String token, Long userId, String username, String nickname, String role, String scope, String expiresAt) {
             this.token = token;
             this.userId = userId;
             this.username = username;
             this.nickname = nickname;
             this.role = role;
+            this.scope = scope;
             this.expiresAt = expiresAt;
         }
     }

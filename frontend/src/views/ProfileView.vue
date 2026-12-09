@@ -22,7 +22,6 @@ function watchLabel(status) {
 }
 function openDetail(id) { window.location.hash = `/detail?id=${id}` }
 function openWatchlist() { window.location.hash = '/watchlist' }
-function openAdmin() { window.location.hash = '/admin' }
 
 onMounted(async () => {
   try {
@@ -112,7 +111,6 @@ onMounted(async () => {
         <p><Bookmark :size="16" /> 你的片单收录 {{ profile.watchlistCount }} 部作品</p>
         <p><Calendar :size="16" /> 注册时间 {{ registerDate }}<em v-if="joinedDays"> · 已加入 {{ joinedDays }} 天</em></p>
         <button class="text-link" @click="openWatchlist">管理我的追番片单 →</button>
-        <button v-if="user.role === 'ADMIN'" class="text-link" @click="openAdmin">进入管理员后台 →</button>
         <button class="logout-link" @click="$emit('logout')"><LogOut :size="15" /> 退出登录</button>
       </aside>
     </div>
