@@ -55,3 +55,8 @@
   background: var(--input, #12151b); color: var(--text, #e8eaf0); font-size: 14px; outline: none;
 }
 .genre-create input:focus { border-color: #ec4895; }
+
+/* 滚动分页：哨兵与加载提示 */
+.infinite-sentinel { height: 1px; width: 100%; clear: both; }
+.load-hint { margin: 14px 0 2px; text-align: center; font-size: 12px; color: #ec4895; }
+.load-hint.muted { color: #8b90a0; }

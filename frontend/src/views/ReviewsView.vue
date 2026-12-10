@@ -1,9 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, BookOpen, PenLine, Search, Sparkles, Star, ThumbsUp, X } from 'lucide-vue-next'
 import { apiJson, getStoredUser, showToast } from '../api'
+import { useInfiniteList } from '../useInfiniteList'
 
-const reviews = ref([])
 const writers = ref([])
 const stats = ref({ total: 0, writers: 0, likes: 0, avgScore: 0 })
 const animeOptions = ref([])
@@ -27,23 +27,25 @@ function excerpt(text) {
 }
 function resetDraft() { draft.value = { animeId: animeOptions.value[0]?.id || '', title: '', content: '', score: 9 } }
 
-const displayReviews = computed(() => {
-  const query = keyword.value.trim().toLowerCase()
-  let list = reviews.value.filter(review => {
-    if (!query) return true
-    const haystack = [review.title, review.content, review.animeTitle, review.nickname, review.username, (review.genres || []).join(' ')].join(' ').toLowerCase()
-    return haystack.includes(query)
-  })
-  list = [...list]
-  if (sortBy.value === 'hot') list.sort((a, b) => Number(b.likes) - Number(a.likes) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-  else if (sortBy.value === 'score') list.sort((a, b) => Number(b.score) - Number(a.score) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-  else list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-  return list
+const reviewsList = useInfiniteList({
+  limit: 10,
+  immediate: false,
+  fetcher: (offset, limit) => apiJson(`/api/reviews/page?sort=${sortBy.value}&keyword=${encodeURIComponent(keyword.value.trim())}&offset=${offset}&limit=${limit}`)
 })
-const hotGenres = computed(() => {
-  const counts = {}
-  reviews.value.forEach(review => (review.genres || []).forEach(name => { counts[name] = (counts[name] || 0) + 1 }))
-  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, count]) => ({ name, count }))
+const reviews = reviewsList.items
+const displayReviews = reviews
+const reviewSentinel = reviewsList.sentinelRef
+const reviewsLoadingMore = reviewsList.loading
+const reviewsHasMore = reviewsList.hasMore
+
+const hotGenres = ref([])
+let searchTimer = null
+function reloadReviews() {
+  reviewsList.reload()
+}
+watch([keyword, sortBy], () => {
+  window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(reloadReviews, 250)
 })
 
 async function load() {
@@ -51,11 +53,14 @@ async function load() {
   notice.value = ''
   try {
     const [reviewData, animeList] = await Promise.all([apiJson('/api/reviews?limit=100'), apiJson('/api/anime')])
-    reviews.value = reviewData.reviews || []
     stats.value = reviewData.stats || stats.value
     writers.value = reviewData.writers || []
+    const counts = {}
+    ;(reviewData.reviews || []).forEach(review => (review.genres || []).forEach(name => { counts[name] = (counts[name] || 0) + 1 }))
+    hotGenres.value = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, count]) => ({ name, count }))
     animeOptions.value = Array.isArray(animeList) ? animeList : []
     resetDraft()
+    reviewsList.reload()
   } catch (error) {
     notice.value = error.message
   } finally {
@@ -159,6 +164,10 @@ onMounted(load)
             </div>
           </div>
         </article>
+        <div ref="reviewSentinel" class="infinite-sentinel"></div>
+        <p v-if="reviewsLoadingMore" class="catalog-state">正在加载更多漫评...</p>
+        <p v-else-if="reviewsHasMore" class="catalog-state"><button class="load-more-button" @click="reviewsList.loadMore()">加载更多漫评</button></p>
+        <p v-else-if="displayReviews.length" class="catalog-state muted">已显示全部 {{ displayReviews.length }} 篇漫评</p>
       </div>
 
       <aside class="social-side">

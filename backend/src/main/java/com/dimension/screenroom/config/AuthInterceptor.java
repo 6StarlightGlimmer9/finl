@@ -60,12 +60,16 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (path.equals("/api") || path.equals("/api/")) return true;
         if (path.equals("/api/auth/login") || path.equals("/api/auth/register")) return true;
         if (path.equals("/api/admin/login")) return true;
-        if (path.equals("/api/anime") || path.equals("/api/search") || path.equals("/api/community")) return true;
+        if (path.equals("/api/anime") || path.equals("/api/anime/page") || path.equals("/api/search")
+                || path.equals("/api/community") || path.equals("/api/community/comments/page")
+                || path.equals("/api/reviews/page")) return true;
         if ("GET".equals(method) && (path.equals("/api/reviews") || path.equals("/api/bilibili/resolve")
-                || path.matches("/api/community/topics/\\d+"))) return true;
+                || path.matches("/api/community/topics/\\d+")
+                || path.matches("/api/community/topics/\\d+/posts/page"))) return true;
         return "GET".equals(method) && (path.matches("/api/anime/\\d+")
                 || path.matches("/api/anime/\\d+/rating")
-                || path.matches("/api/anime/\\d+/comments"));
+                || path.matches("/api/anime/\\d+/comments")
+                || path.matches("/api/anime/\\d+/comments/page"));
     }
 
     private void writeError(HttpServletResponse response, int status, String message) throws Exception {

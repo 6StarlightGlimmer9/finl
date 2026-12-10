@@ -29,12 +29,34 @@ Restart-Service -Name 'MySQL2610'
 Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -eq 3307 }
 ```
 
-MySQL 账号密码均为 `root`。PowerShell 不支持 `<` 输入重定向，请使用管道导入 SQL：
+MySQL 账号密码均为 `root`。**导入 SQL 时必须用字节流方式，否则脚本里的中文会在传输中被转成 `?`**（PowerShell 管道默认按 `us-ascii` 编码传给原生程序，会把中文全部变成问号）。
+
+推荐用 Git Bash 原生重定向（字节直传，不经过编码转换）：
+
+```bash
+"/c/Program Files/MySQL/MySQL Server 26.10/bin/mysql.exe" -u root -proot -P 3307 --protocol=TCP --default-character-set=utf8mb4 < database/acgn_screenroom.sql
+```
+
+如果只能用 PowerShell，务必先把输出编码设为 UTF-8，再用管道导入：
 
 ```powershell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 $mysql = 'C:\Program Files\MySQL\MySQL Server 26.10\bin\mysql.exe'
 Get-Content -Raw -Encoding UTF8 .\database\acgn_screenroom.sql | & $mysql -u root -proot -P 3307 --protocol=TCP --default-character-set=utf8mb4
 ```
+
+导入后可校验中文是否正常：`SELECT LEFT(summary,20) FROM anime LIMIT 1;`，若返回一串 `?` 说明编码仍有问题，请改用上面的 Git Bash 方式重新导入。
+
+**如果曾经用错误编码导入过**：脚本里评论按 `user_id + anime_id + content` 去重。乱码 content（`???`）和正常中文 content 不相等，直接用正确编码重导不会覆盖乱码记录，反而会新增一遍正常评论，导致每条评论出现"一条乱码 + 一条正常"两条。此时先清理乱码再重导：
+
+```bash
+"$MYSQL" -u root -proot -P 3307 --protocol=TCP --default-character-set=utf8mb4 -D acgn_screenroom \
+  -e "DELETE FROM comments WHERE LOCATE('?????', content) > 0;"
+"$MYSQL" -u root -proot -P 3307 --protocol=TCP --default-character-set=utf8mb4 < database/acgn_screenroom.sql
+```
+
+其中 `$MYSQL` 为 mysql.exe 路径。校验：`SELECT COUNT(*) FROM comments WHERE LOCATE('?????', content) > 0;` 应为 `0`，评论总数约 1909 条。
 
 `database` 文件夹现在只有一个权威脚本 `database/acgn_screenroom.sql`，文件内按「建库建表 / 旧库升级 / 种子数据 / 评分回算 / 管理查询」分区并附有注释。表结构包含用户、作品、标签、评分、评论、令牌，以及追番片单 `watchlist`、评论点赞 `comment_likes`、长篇漫评 `reviews` / `review_likes`、社群内容 `community_items` / `community_item_members` / `topic_posts`。`auth_tokens` 表带 `scope` 列（`USER` / `ADMIN`），用于隔离普通会话与管理员会话；旧库执行该文件时会幂等补列，已有令牌一律降级为 `USER`，管理端需重新登录一次。
 
@@ -152,3 +174,14 @@ npm.cmd run dev
 - 漫评：`GET /api/reviews`、`POST /api/reviews`、`POST /api/reviews/{id}/like`
 - 社群：`GET /api/community?limit=12`、`GET /api/community/topics/{id}`、`POST /api/community/topics`、`POST /api/community/topics/{id}/posts`、`POST /api/community/groups/{id}/join`、`POST /api/community/events/{id}/signup`
 - 管理员（全部要求 `ADMIN` 作用域令牌）：`GET /api/admin/overview`、`GET /api/admin/analytics`、`GET /api/admin/users`、`DELETE /api/admin/users/{id}`、`GET /api/admin/comments`、`DELETE /api/admin/comments/{id}`、`GET /api/admin/reviews`、`DELETE /api/admin/reviews/{id}`、`GET /api/admin/community`、`DELETE /api/admin/community/{id}`、`DELETE /api/admin/community/posts/{id}`、`GET /api/admin/genres`、`POST /api/admin/genres`、`PUT /api/admin/genres/{id}`、`DELETE /api/admin/genres/{id}`、`POST /api/admin/anime`、`PUT /api/admin/anime/{id}`、`PUT /api/admin/anime/{id}/genres`
+
+### 滚动分页（懒加载）
+
+番剧库、评论、漫评、社群回复以及管理端的大列表不再一次性渲染全部数据，而是首屏只加载 10 条，滚动到列表底部哨兵时再加载下一批，如此循环直到数据加载完；内容不足一屏时会自动续加载直到铺满。前端统一封装在 `frontend/src/useInfiniteList.js` 与 `admin/src/useInfiniteList.js`（基于 `IntersectionObserver`）。原有不分页接口保持不变，供小程序等既有调用方继续使用。
+
+分页接口均接受 `offset`（起始下标，默认 0）与 `limit`（每批条数，默认 10、最大 100），返回 `{ items, total, offset, hasMore }`。新增接口：
+
+- 公开（无需登录）：`GET /api/anime/page`（另支持 `mediaType`、`genre`、`status`、`keyword`、`sortBy` 筛选排序，并返回 `genres` 筛选栏集合）、`GET /api/anime/{id}/comments/page`、`GET /api/reviews/page`（支持 `sort`、`keyword`）、`GET /api/community/comments/page`、`GET /api/community/topics/{id}/posts/page`
+- 管理员（要求 `ADMIN` 作用域令牌）：`GET /api/admin/comments/page`、`GET /api/admin/reviews/page`、`GET /api/admin/users/page`
+
+管理端评论审核 / 漫评管理 / 用户管理 / 作品列表，以及主站番剧库 / 漫评 / 社群全站评论 / 话题回复 / 作品详情评论，均已接入上述分页接口。

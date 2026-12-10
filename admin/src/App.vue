@@ -5,6 +5,7 @@ import {
   RotateCcw, Save, ShieldCheck, Tags, Trash2, Users, Check, X
 } from 'lucide-vue-next'
 import { adminJson, clearStoredAdmin, getStoredAdmin, onAuthExpired, setStoredAdmin } from './api'
+import { useInfiniteList } from './useInfiniteList'
 
 const admin = ref(getStoredAdmin())
 const isAuthed = computed(() => !!admin.value?.token && admin.value?.scope === 'ADMIN')
@@ -22,12 +23,48 @@ const loginError = ref('')
 // 数据
 const overview = ref({ users: 0, anime: 0, ratings: 0, comments: 0, averageScore: 0 })
 const analytics = ref({ categories: [], statuses: [], topAnime: [], ratingHistogram: new Array(10).fill(0), watchStats: [], activity: [], activeUsers: 0 })
-const users = ref([])
-const comments = ref([])
-const reviews = ref([])
 const community = ref({ topics: [], groups: [], events: [], posts: [] })
 const genres = ref([])
-const anime = ref([])
+
+// 大列表采用滚动分页：首屏仅加载 10 条，滚动到底部再加载下一批
+const PAGE_LIMIT = 10
+const commentFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false,
+  fetcher: (offset, limit) => adminJson(`/api/admin/comments/page?offset=${offset}&limit=${limit}`)
+})
+const reviewFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false,
+  fetcher: (offset, limit) => adminJson(`/api/admin/reviews/page?offset=${offset}&limit=${limit}`)
+})
+const userFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false,
+  fetcher: (offset, limit) => adminJson(`/api/admin/users/page?offset=${offset}&limit=${limit}`)
+})
+const animeFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false,
+  fetcher: (offset, limit) => adminJson(`/api/anime/page?offset=${offset}&limit=${limit}`)
+})
+const comments = commentFeed.items
+const reviews = reviewFeed.items
+const users = userFeed.items
+const anime = animeFeed.items
+// 模板中使用的哨兵与状态（模板只解包顶层 ref）
+const commentSentinel = commentFeed.sentinelRef
+const commentLoading = commentFeed.loading
+const commentHasMore = commentFeed.hasMore
+const commentTotal = commentFeed.total
+const reviewSentinel = reviewFeed.sentinelRef
+const reviewLoading = reviewFeed.loading
+const reviewHasMore = reviewFeed.hasMore
+const reviewTotal = reviewFeed.total
+const userSentinel = userFeed.sentinelRef
+const userLoading = userFeed.loading
+const userHasMore = userFeed.hasMore
+const userTotal = userFeed.total
+const animeSentinel = animeFeed.sentinelRef
+const animeLoading = animeFeed.loading
+const animeHasMore = animeFeed.hasMore
+const animeTotal = animeFeed.total
 
 const form = reactive({
   id: null, title: '', originalTitle: '', summary: '', coverUrl: '', pvUrl: '',
@@ -99,24 +136,23 @@ function logout() {
 
 async function loadAll() {
   try {
-    const [overviewData, userData, commentData, animeData, analyticsData, reviewData, communityData, genreData] = await Promise.all([
+    // 统计/社群/标签数据量小，仍一次性加载；大列表走滚动分页
+    const [overviewData, analyticsData, communityData, genreData] = await Promise.all([
       adminJson('/api/admin/overview'),
-      adminJson('/api/admin/users'),
-      adminJson('/api/admin/comments'),
-      adminJson('/api/anime'),
       adminJson('/api/admin/analytics'),
-      adminJson('/api/admin/reviews'),
       adminJson('/api/admin/community'),
       adminJson('/api/admin/genres')
     ])
     overview.value = overviewData
-    users.value = userData
-    comments.value = commentData
-    anime.value = animeData
     analytics.value = analyticsData
-    reviews.value = reviewData
     community.value = communityData
     genres.value = genreData
+    await Promise.all([
+      commentFeed.reload(),
+      reviewFeed.reload(),
+      userFeed.reload(),
+      animeFeed.reload()
+    ])
   } catch (error) {
     show(error.message, true)
   }
@@ -158,14 +194,14 @@ async function saveAnime() {
 async function deleteComment(item) {
   try {
     await adminJson(`/api/admin/comments/${item.id}`, { method: 'DELETE' })
-    comments.value = comments.value.filter(row => row.id !== item.id)
+    await commentFeed.reload()
     show('评论已删除')
   } catch (error) { show(error.message, true) }
 }
 async function deleteReview(item) {
   try {
     await adminJson(`/api/admin/reviews/${item.id}`, { method: 'DELETE' })
-    reviews.value = reviews.value.filter(row => row.id !== item.id)
+    await reviewFeed.reload()
     show('漫评已删除')
   } catch (error) { show(error.message, true) }
 }
@@ -214,7 +250,7 @@ async function removeUser(item) {
   if (item.role === 'ADMIN') { show('管理员账号受保护，不能删除', true); return }
   try {
     await adminJson(`/api/admin/users/${item.userId}`, { method: 'DELETE' })
-    users.value = users.value.filter(row => row.userId !== item.userId)
+    await userFeed.reload()
     show('用户已删除')
   } catch (error) { show(error.message, true) }
 }
@@ -283,13 +319,13 @@ onUnmounted(() => { if (offAuthExpired) offAuthExpired() })
 
     <!-- 评论审核 -->
     <div v-else-if="activeTab === 'comments'" class="admin-grid reveal-up">
-      <section class="admin-panel"><div class="subheading"><h2><MessageCircle :size="17" /> 全站评论</h2><button @click="loadAll">刷新</button></div><p v-if="!comments.length" class="empty-admin">暂无评论。</p><div v-for="item in comments" :key="item.id" class="admin-comment"><span><b>{{ item.nickname || item.username }}</b><small>《{{ item.animeTitle }}》· {{ item.content }}</small></span><span style="display:flex;align-items:center;gap:10px"><small>{{ formatDate(item.createdAt) }}</small><button title="删除评论" @click="deleteComment(item)"><Trash2 :size="15" /></button></span></div></section>
+      <section class="admin-panel"><div class="subheading"><h2><MessageCircle :size="17" /> 全站评论</h2><button @click="loadAll">刷新</button></div><p v-if="!comments.length && !commentLoading" class="empty-admin">暂无评论。</p><div v-for="item in comments" :key="item.id" class="admin-comment"><span><b>{{ item.nickname || item.username }}</b><small>《{{ item.animeTitle }}》· {{ item.content }}</small></span><span style="display:flex;align-items:center;gap:10px"><small>{{ formatDate(item.createdAt) }}</small><button title="删除评论" @click="deleteComment(item)"><Trash2 :size="15" /></button></span></div><div ref="commentSentinel" class="infinite-sentinel"></div><p v-if="commentLoading" class="load-hint">加载更多评论...</p><p v-else-if="!commentHasMore && comments.length" class="load-hint muted">已加载全部 {{ commentTotal }} 条评论</p></section>
       <aside class="admin-panel"><div class="subheading"><h2>审核规则</h2></div><p class="admin-guide">删除评论会从数据库移除记录，并立即从详情页与全站搜索中消失。请确认内容违规后再执行。</p></aside>
     </div>
 
     <!-- 漫评管理 -->
     <div v-else-if="activeTab === 'reviews'" class="reveal-up">
-      <section class="admin-panel"><div class="subheading"><h2><Pencil :size="17" /> 全站漫评</h2><button @click="loadAll">刷新</button></div><p v-if="!reviews.length" class="empty-admin">暂无漫评。</p><div v-for="item in reviews" :key="item.id" class="admin-comment"><span><b>{{ item.nickname || item.username }} · {{ item.title }}</b><small>《{{ item.animeTitle }}》· {{ item.score }} 分 · {{ item.likes }} 赞 · {{ formatDate(item.createdAt) }}</small></span><button title="删除漫评" @click="deleteReview(item)"><Trash2 :size="15" /></button></div></section>
+      <section class="admin-panel"><div class="subheading"><h2><Pencil :size="17" /> 全站漫评</h2><button @click="loadAll">刷新</button></div><p v-if="!reviews.length && !reviewLoading" class="empty-admin">暂无漫评。</p><div v-for="item in reviews" :key="item.id" class="admin-comment"><span><b>{{ item.nickname || item.username }} · {{ item.title }}</b><small>《{{ item.animeTitle }}》· {{ item.score }} 分 · {{ item.likes }} 赞 · {{ formatDate(item.createdAt) }}</small></span><button title="删除漫评" @click="deleteReview(item)"><Trash2 :size="15" /></button></div><div ref="reviewSentinel" class="infinite-sentinel"></div><p v-if="reviewLoading" class="load-hint">加载更多漫评...</p><p v-else-if="!reviewHasMore && reviews.length" class="load-hint muted">已加载全部 {{ reviewTotal }} 条漫评</p></section>
     </div>
 
     <!-- 社群管理 -->
@@ -325,12 +361,12 @@ onUnmounted(() => { if (offAuthExpired) offAuthExpired() })
           <div class="admin-form-actions"><button class="primary-button" :disabled="saving" @click="saveAnime"><Save :size="15" /> {{ saving ? '保存中...' : (form.id ? '保存修改' : '发布作品') }}</button><button class="ghost-button" @click="resetForm">清空</button></div>
         </div>
       </section>
-      <aside class="admin-panel"><div class="subheading"><h2><Film :size="17" /> 作品列表</h2><span>{{ anime.length }} 部</span></div><p v-if="!anime.length" class="empty-admin">暂无作品</p><div class="admin-list"><div v-for="item in anime" :key="item.id" class="admin-list-row"><img :src="item.coverUrl" :alt="item.title" /><div><b>{{ item.title }}</b><small>{{ item.season }} · {{ Number(item.score).toFixed(1) }} 分 / {{ item.scoreCount }} 人</small></div><button title="编辑作品与图片" @click="editAnime(item)"><Pencil :size="15" /></button></div></div></aside>
+      <aside class="admin-panel"><div class="subheading"><h2><Film :size="17" /> 作品列表</h2><span>{{ anime.length }} 部</span></div><p v-if="!anime.length" class="empty-admin">暂无作品</p><div class="admin-list"><div v-for="item in anime" :key="item.id" class="admin-list-row"><img :src="item.coverUrl" :alt="item.title" /><div><b>{{ item.title }}</b><small>{{ item.season }} · {{ Number(item.score).toFixed(1) }} 分 / {{ item.scoreCount }} 人</small></div><button title="编辑作品与图片" @click="editAnime(item)"><Pencil :size="15" /></button></div></div><div ref="animeSentinel" class="infinite-sentinel"></div><p v-if="animeLoading" class="load-hint">加载更多作品...</p><p v-else-if="!animeHasMore && anime.length" class="load-hint muted">已加载全部 {{ animeTotal }} 部作品</p></aside>
     </div>
 
     <!-- 用户管理 -->
     <div v-else-if="activeTab === 'users'" class="reveal-up">
-      <section class="admin-panel"><div class="subheading"><h2><Users :size="17" /> 注册用户</h2><button @click="loadAll">刷新</button></div><div class="user-table"><div class="user-row user-head"><span>用户</span><span>邮箱</span><span>角色</span><span>注册时间</span><span>操作</span></div><div v-for="item in users" :key="item.userId" class="user-row"><span><b class="table-avatar">{{ (item.nickname || item.username)[0] }}</b>{{ item.nickname || item.username }} <small>({{ item.username }})</small></span><span>{{ item.email }}</span><span><i :class="{ admin: item.role === 'ADMIN' }">{{ item.role === 'ADMIN' ? '管理员' : '普通用户' }}</i></span><span>{{ formatDate(item.createdAt) }}</span><button v-if="item.role !== 'ADMIN'" title="删除用户" @click="removeUser(item)"><Trash2 :size="15" /></button><span v-else class="protected">受保护</span></div></div></section>
+      <section class="admin-panel"><div class="subheading"><h2><Users :size="17" /> 注册用户</h2><button @click="loadAll">刷新</button></div><div class="user-table"><div class="user-row user-head"><span>用户</span><span>邮箱</span><span>角色</span><span>注册时间</span><span>操作</span></div><div v-for="item in users" :key="item.userId" class="user-row"><span><b class="table-avatar">{{ (item.nickname || item.username)[0] }}</b>{{ item.nickname || item.username }} <small>({{ item.username }})</small></span><span>{{ item.email }}</span><span><i :class="{ admin: item.role === 'ADMIN' }">{{ item.role === 'ADMIN' ? '管理员' : '普通用户' }}</i></span><span>{{ formatDate(item.createdAt) }}</span><button v-if="item.role !== 'ADMIN'" title="删除用户" @click="removeUser(item)"><Trash2 :size="15" /></button><span v-else class="protected">受保护</span></div></div><div ref="userSentinel" class="infinite-sentinel"></div><p v-if="userLoading" class="load-hint">加载更多用户...</p><p v-else-if="!userHasMore && users.length" class="load-hint muted">已加载全部 {{ userTotal }} 位用户</p></section>
     </div>
 
     <p v-if="notice" class="admin-notice" :class="{ error: noticeError }">{{ notice }}</p>

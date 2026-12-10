@@ -252,6 +252,54 @@ public class ScreenroomController {
         return animeRepository.findAllByOrderBySortOrderAscScoreDesc().stream().map(this::toAnimeResponse).collect(Collectors.toList());
     }
 
+    @GetMapping("/anime/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> animePage(@RequestParam(defaultValue = "ANIME") String mediaType,
+                                          @RequestParam(defaultValue = "全部") String genre,
+                                          @RequestParam(defaultValue = "全部") String status,
+                                          @RequestParam(defaultValue = "") String keyword,
+                                          @RequestParam(defaultValue = "default") String sortBy,
+                                          @RequestParam(defaultValue = "0") int offset,
+                                          @RequestParam(defaultValue = "10") int limit) {
+        List<Anime> filtered = animeRepository.findAllByOrderBySortOrderAscScoreDesc().stream()
+                .filter(anime -> anime.mediaType == null || anime.mediaType.name().equals(mediaType))
+                .filter(anime -> "全部".equals(genre) || (anime.genres != null && anime.genres.stream()
+                        .anyMatch(item -> item.name.equals(genre))))
+                .filter(anime -> "全部".equals(status) || (anime.status != null && anime.status.name().equals(status)))
+                .filter(anime -> {
+                    String query = keyword == null ? "" : keyword.trim().toLowerCase();
+                    if (query.isEmpty()) return true;
+                    String haystack = (anime.title == null ? "" : anime.title.toLowerCase()) + " "
+                            + (anime.originalTitle == null ? "" : anime.originalTitle.toLowerCase());
+                    return haystack.contains(query);
+                })
+                .collect(Collectors.toList());
+        if ("title".equals(sortBy)) {
+            filtered.sort((a, b) -> a.title.compareTo(b.title));
+        } else if ("count".equals(sortBy)) {
+            filtered.sort((a, b) -> Integer.compare(safeCount(b.scoreCount), safeCount(a.scoreCount)));
+        } else if ("latest".equals(sortBy)) {
+            filtered.sort((a, b) -> {
+                Instant ta = a.createdAt == null ? Instant.EPOCH : a.createdAt;
+                Instant tb = b.createdAt == null ? Instant.EPOCH : b.createdAt;
+                return tb.compareTo(ta);
+            });
+        } else if ("score".equals(sortBy)) {
+            filtered.sort((a, b) -> a.score.compareTo(b.score));
+        }
+        Map<String, Object> result = paginate(filtered, offset, limit, this::toAnimeResponse);
+        // 筛选栏需要完整的标签集合，与当前媒体类型无关地返回全部标签
+        List<String> allGenres = new ArrayList<>();
+        allGenres.add("全部");
+        animeRepository.findAll().forEach(anime -> {
+            if (anime.genres != null) anime.genres.forEach(item -> {
+                if (!allGenres.contains(item.name)) allGenres.add(item.name);
+            });
+        });
+        result.put("genres", allGenres);
+        return result;
+    }
+
     @GetMapping("/anime/{animeId}")
     @Transactional(readOnly = true)
     public AnimeResponse anime(@PathVariable Long animeId) {
@@ -298,6 +346,17 @@ public class ScreenroomController {
         User viewer = optionalUser(request);
         return commentRepository.findByAnimeIdOrderByCreatedAtDesc(animeId).stream()
                 .map(item -> toCommentResponse(item, viewer)).collect(Collectors.toList());
+    }
+
+    @GetMapping("/anime/{animeId}/comments/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> listCommentsPage(@PathVariable Long animeId,
+                                                 @RequestParam(defaultValue = "0") int offset,
+                                                 @RequestParam(defaultValue = "10") int limit,
+                                                 HttpServletRequest request) {
+        User viewer = optionalUser(request);
+        return paginate(commentRepository.findByAnimeIdOrderByCreatedAtDesc(animeId), offset, limit,
+                item -> toCommentResponse(item, viewer));
     }
 
     @PostMapping("/anime/{animeId}/comments")
@@ -366,6 +425,35 @@ public class ScreenroomController {
         User viewer = optionalUser(request);
         String query = keyword == null ? "" : keyword.trim().toLowerCase();
         List<Review> all = reviewRepository.findAll();
+        List<Review> sorted = sortReviews(all, sort, query);
+        List<ReviewResponse> list = sorted.stream().limit(size)
+                .map(item -> toReviewResponse(item, viewer)).collect(Collectors.toList());
+        Map<String, Object> stats = new HashMap<>();
+        stats.put("total", all.size());
+        stats.put("writers", all.stream().map(item -> item.user.id).distinct().count());
+        stats.put("likes", all.stream().mapToInt(this::safeLikes).sum());
+        stats.put("avgScore", all.isEmpty() ? 0 : roundScore(all.stream().mapToInt(this::safeScore).average().orElse(0)));
+        Map<String, Object> result = new HashMap<>();
+        result.put("reviews", list);
+        result.put("stats", stats);
+        result.put("writers", reviewWriters());
+        return result;
+    }
+
+    @GetMapping("/reviews/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> reviewsPage(@RequestParam(defaultValue = "latest") String sort,
+                                           @RequestParam(defaultValue = "") String keyword,
+                                           @RequestParam(defaultValue = "0") int offset,
+                                           @RequestParam(defaultValue = "10") int limit,
+                                           HttpServletRequest request) {
+        User viewer = optionalUser(request);
+        String query = keyword == null ? "" : keyword.trim().toLowerCase();
+        List<Review> sorted = sortReviews(reviewRepository.findAll(), sort, query);
+        return paginate(sorted, offset, limit, item -> toReviewResponse(item, viewer));
+    }
+
+    private List<Review> sortReviews(List<Review> all, String sort, String query) {
         List<Review> filtered = all.stream().filter(item -> matchesReview(item, query)).collect(Collectors.toList());
         List<Review> sorted = new ArrayList<>(filtered);
         if ("score".equals(sort)) {
@@ -381,18 +469,7 @@ public class ScreenroomController {
         } else {
             sorted.sort((left, right) -> compareCreated(right, left));
         }
-        List<ReviewResponse> list = sorted.stream().limit(size)
-                .map(item -> toReviewResponse(item, viewer)).collect(Collectors.toList());
-        Map<String, Object> stats = new HashMap<>();
-        stats.put("total", all.size());
-        stats.put("writers", all.stream().map(item -> item.user.id).distinct().count());
-        stats.put("likes", all.stream().mapToInt(this::safeLikes).sum());
-        stats.put("avgScore", all.isEmpty() ? 0 : roundScore(all.stream().mapToInt(this::safeScore).average().orElse(0)));
-        Map<String, Object> result = new HashMap<>();
-        result.put("reviews", list);
-        result.put("stats", stats);
-        result.put("writers", reviewWriters());
-        return result;
+        return sorted;
     }
 
     @PostMapping("/reviews")
@@ -436,6 +513,16 @@ public class ScreenroomController {
         result.put("liked", liked);
         result.put("likes", likes);
         return result;
+    }
+
+    @GetMapping("/community/comments/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> communityCommentsPage(@RequestParam(defaultValue = "0") int offset,
+                                                      @RequestParam(defaultValue = "10") int limit,
+                                                      HttpServletRequest request) {
+        User viewer = optionalUser(request);
+        return paginate(commentRepository.findAllByOrderByCreatedAtDesc(), offset, limit,
+                item -> toCommentResponse(item, viewer));
     }
 
     @GetMapping("/community")
@@ -496,6 +583,15 @@ public class ScreenroomController {
                     return ResponseEntity.ok(result);
                 })
                 .orElseGet(() -> ResponseEntity.status(404).body(Map.of("message", "话题不存在")));
+    }
+
+    @GetMapping("/community/topics/{itemId}/posts/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> topicPostsPage(@PathVariable Long itemId,
+                                               @RequestParam(defaultValue = "0") int offset,
+                                               @RequestParam(defaultValue = "10") int limit) {
+        return paginate(topicPostRepository.findByItemIdOrderByCreatedAtAsc(itemId), offset, limit,
+                this::toTopicPostMap);
     }
 
     @PostMapping("/community/topics")
@@ -665,6 +761,17 @@ public class ScreenroomController {
         }).collect(Collectors.toList());
     }
 
+    @GetMapping("/admin/users/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminUsersPage(@RequestParam(defaultValue = "0") int offset,
+                                               @RequestParam(defaultValue = "10") int limit) {
+        return paginate(userRepository.findAll(), offset, limit, user -> {
+            Map<String, Object> row = new HashMap<>(userView(user));
+            row.put("email", user.email);
+            return row;
+        });
+    }
+
     @DeleteMapping("/admin/users/{userId}")
     @Transactional
     public ResponseEntity<?> deleteUser(@PathVariable Long userId) {
@@ -679,6 +786,14 @@ public class ScreenroomController {
     @Transactional(readOnly = true)
     public List<CommentResponse> adminComments() {
         return commentRepository.findAllByOrderByCreatedAtDesc().stream().map(item -> toCommentResponse(item, null)).collect(Collectors.toList());
+    }
+
+    @GetMapping("/admin/comments/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminCommentsPage(@RequestParam(defaultValue = "0") int offset,
+                                                  @RequestParam(defaultValue = "10") int limit) {
+        return paginate(commentRepository.findAllByOrderByCreatedAtDesc(), offset, limit,
+                item -> toCommentResponse(item, null));
     }
 
     @DeleteMapping("/admin/comments/{commentId}")
@@ -726,6 +841,15 @@ public class ScreenroomController {
         return reviewRepository.findAll().stream()
                 .sorted((left, right) -> compareCreated(right, left))
                 .map(item -> toReviewResponse(item, null)).collect(Collectors.toList());
+    }
+
+    @GetMapping("/admin/reviews/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminReviewsPage(@RequestParam(defaultValue = "0") int offset,
+                                                 @RequestParam(defaultValue = "10") int limit) {
+        return paginate(reviewRepository.findAll().stream()
+                .sorted((left, right) -> compareCreated(right, left)).collect(Collectors.toList()),
+                offset, limit, item -> toReviewResponse(item, null));
     }
 
     @DeleteMapping("/admin/reviews/{reviewId}")
@@ -873,6 +997,22 @@ public class ScreenroomController {
         AuthToken token = authTokenRepository.findByTokenHash(hash).orElse(null);
         if (token == null || token.expiresAt.isBefore(Instant.now())) return null;
         return token.user;
+    }
+
+    private <T, R> Map<String, Object> paginate(List<T> source, int offset, int limit, java.util.function.Function<T, R> mapper) {
+        int start = Math.max(0, offset);
+        int size = Math.max(1, Math.min(limit, 100));
+        long total = source.size();
+        boolean hasMore = start + size < total;
+        int end = (int) Math.min(start + size, total);
+        List<R> items = start >= total ? new ArrayList<>()
+                : source.subList(start, end).stream().map(mapper).collect(Collectors.toList());
+        Map<String, Object> result = new HashMap<>();
+        result.put("items", items);
+        result.put("total", total);
+        result.put("offset", start);
+        result.put("hasMore", hasMore);
+        return result;
     }
 
     private Anime findAnime(Long animeId) {

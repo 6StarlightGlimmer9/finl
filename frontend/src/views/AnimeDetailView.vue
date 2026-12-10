@@ -2,12 +2,12 @@
 import { Heart, Play, Send, Star, Trash2, X } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { apiJson, getStoredUser, showToast } from '../api'
+import { useInfiniteList } from '../useInfiniteList'
 
 const rating = ref(0)
 const hoverRating = ref(0)
 const comment = ref('')
 const anime = ref(null)
-const comments = ref([])
 const loading = ref(true)
 const notice = ref('')
 const ratingNotice = ref('')
@@ -20,6 +20,16 @@ const ratingSummary = ref({ score: 0, count: 0, distribution: new Array(10).fill
 function currentAnimeId() {
   return new URLSearchParams(window.location.hash.split('?')[1] || '').get('id') || '1'
 }
+
+const commentsList = useInfiniteList({
+  limit: 10,
+  immediate: false,
+  fetcher: (offset, limit) => apiJson(`/api/anime/${currentAnimeId()}/comments/page?offset=${offset}&limit=${limit}`)
+})
+const comments = commentsList.items
+const commentSentinel = commentsList.sentinelRef
+const commentsLoadingMore = commentsList.loading
+const commentsHasMore = commentsList.hasMore
 
 function statusLabel(status) {
   return status === 'AIRING' ? '连载中' : status === 'FINISHED' ? '已完结' : '即将上映'
@@ -139,20 +149,18 @@ async function loadDetail() {
   activeTab.value = 'synopsis'
   try {
     const id = currentAnimeId()
-    const [detail, summary, commentList] = await Promise.all([
+    const [detail, summary] = await Promise.all([
       apiJson(`/api/anime/${id}`),
-      apiJson(`/api/anime/${id}/rating`),
-      apiJson(`/api/anime/${id}/comments`)
+      apiJson(`/api/anime/${id}/rating`)
     ])
     anime.value = detail
     await resolveBilibiliPreview(detail.pvUrl)
     ratingSummary.value = summary
-    comments.value = commentList
     if (summary.myRating) rating.value = Math.round(summary.myRating / 2)
+    commentsList.reload()
   } catch (error) {
     anime.value = null
     bilibiliPv.value = null
-    comments.value = []
     notice.value = error.message
   } finally {
     loading.value = false
@@ -282,7 +290,7 @@ onMounted(async () => {
             </div>
             <p class="rating-hint">评分由用户提交的 1–10 分记录实时计算，同一用户对同一作品只能保留一条评分。</p>
           </section>
-          <div class="detail-comment-box"><h2>看完预览，留下你的第一印象</h2><div class="comment-input"><input v-model="comment" @focus="requireLogin('请先登录后再发表评论')" @keyup.enter="postComment" placeholder="写下你的想法，和同好交流吧" /><button :disabled="submitting" @click="postComment"><Send :size="16" /></button></div><p v-if="notice" class="form-error">{{ notice }}</p><TransitionGroup name="comment-list" tag="div" class="detail-comment-list"><article v-for="item in comments" :key="item.id" class="detail-comment"><span class="comment-avatar alt">{{ (item.nickname || item.username || '漫').slice(0, 1) }}</span><div class="detail-comment-body"><div class="detail-comment-meta"><b>{{ item.nickname || item.username }}</b><small>{{ formatDate(item.createdAt) }}</small></div><p>{{ item.content }}</p></div><button class="detail-comment-likes" :class="{ liked: item.liked }" :title="item.liked ? '取消点赞' : '点赞评论'" @click="likeComment(item)">♥ {{ item.likes }}</button></article></TransitionGroup></div>
+          <div class="detail-comment-box"><h2>看完预览，留下你的第一印象</h2><div class="comment-input"><input v-model="comment" @focus="requireLogin('请先登录后再发表评论')" @keyup.enter="postComment" placeholder="写下你的想法，和同好交流吧" /><button :disabled="submitting" @click="postComment"><Send :size="16" /></button></div><p v-if="notice" class="form-error">{{ notice }}</p><TransitionGroup name="comment-list" tag="div" class="detail-comment-list"><article v-for="item in comments" :key="item.id" class="detail-comment"><span class="comment-avatar alt">{{ (item.nickname || item.username || '漫').slice(0, 1) }}</span><div class="detail-comment-body"><div class="detail-comment-meta"><b>{{ item.nickname || item.username }}</b><small>{{ formatDate(item.createdAt) }}</small></div><p>{{ item.content }}</p></div><button class="detail-comment-likes" :class="{ liked: item.liked }" :title="item.liked ? '取消点赞' : '点赞评论'" @click="likeComment(item)">♥ {{ item.likes }}</button></article></TransitionGroup><div ref="commentSentinel" class="infinite-sentinel"></div><p v-if="commentsLoadingMore" class="catalog-state">正在加载更多评论...</p><p v-else-if="commentsHasMore" class="catalog-state"><button class="load-more-button" @click="commentsList.loadMore()">加载更多评论</button></p><p v-else-if="comments.length" class="catalog-state muted">已显示全部 {{ comments.length }} 条评论</p></div>
         </div>
         <aside class="detail-side">
           <h3>给这部作品评分</h3>

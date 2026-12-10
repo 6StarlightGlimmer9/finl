@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ArrowUpRight, Calendar, Film, Hash, MessageCircle, PenLine, Plus, Search, Send, Sparkles, ThumbsUp, Users, X } from 'lucide-vue-next'
 import { apiJson, getStoredUser, showToast } from '../api'
+import { useInfiniteList } from '../useInfiniteList'
 
 const data = ref({ topics: [], groups: [], events: [], comments: [], hotAnime: [], stats: {}, writers: [], trendingTags: [] })
 const loading = ref(true)
@@ -11,8 +12,32 @@ const colorFilter = ref('all')
 const creating = ref(false)
 const topicDraft = ref({ title: '', description: '', color: 'pink' })
 const activeTopic = ref(null)
-const topicPosts = ref([])
 const replyText = ref('')
+
+// 全站最新评论：window 滚动分页
+const communityComments = useInfiniteList({
+  limit: 10,
+  immediate: false,
+  fetcher: (offset, limit) => apiJson(`/api/community/comments/page?offset=${offset}&limit=${limit}`)
+})
+const commentSentinel = communityComments.sentinelRef
+const commentsLoadingMore = communityComments.loading
+const commentsHasMore = communityComments.hasMore
+
+// 话题详情回复：以弹窗内的 .topic-post-list 为滚动容器
+const topicPostListRef = ref(null)
+const postsList = useInfiniteList({
+  limit: 10,
+  immediate: false,
+  rootRef: topicPostListRef,
+  fetcher: (offset, limit) => activeTopic.value
+    ? apiJson(`/api/community/topics/${activeTopic.value.id}/posts/page?offset=${offset}&limit=${limit}`)
+    : Promise.resolve({ items: [], total: 0, hasMore: false })
+})
+const topicPosts = postsList.items
+const postSentinel = postsList.sentinelRef
+const postsLoadingMore = postsList.loading
+const postsHasMore = postsList.hasMore
 const colorFilters = [
   { value: 'all', label: '全部' },
   { value: 'pink', label: '粉色' },
@@ -44,12 +69,13 @@ async function load() {
   loading.value = true
   notice.value = ''
   try {
-    const result = await apiJson('/api/community?limit=16')
+    const result = await apiJson('/api/community?limit=1')
     data.value = {
       topics: result.topics || [], groups: result.groups || [], events: result.events || [],
-      comments: result.comments || [], hotAnime: result.hotAnime || [],
+      comments: [], hotAnime: result.hotAnime || [],
       stats: result.stats || {}, writers: result.writers || [], trendingTags: result.trendingTags || []
     }
+    communityComments.reload()
   } catch (error) {
     notice.value = error.message
   } finally {
@@ -88,8 +114,10 @@ async function openTopic(topic) {
   try {
     const result = await apiJson(`/api/community/topics/${topic.id}`)
     activeTopic.value = result.topic || topic
-    topicPosts.value = result.posts || []
     replyText.value = ''
+    // 弹窗 DOM 渲染后再加载回复，确保 IntersectionObserver 的 root 容器存在
+    await new Promise(resolve => setTimeout(resolve, 0))
+    postsList.reload()
   } catch (error) {
     showToast(error.message, 'error')
   }
@@ -186,12 +214,16 @@ onMounted(load)
         </article>
 
         <div class="subheading" style="margin-top:24px"><h2>全站最新评论</h2><span>来自真实用户，可直接点赞</span></div>
-        <div v-if="!data.comments.length" class="empty-admin">还没有评论，去详情页留下第一印象吧。</div>
-        <article v-for="item in data.comments" :key="item.id" class="community-comment" @click="openDetail(item.animeId)">
+        <div v-if="commentsLoadingMore && !communityComments.items.length" class="catalog-state">正在加载评论...</div>
+        <div v-else-if="!communityComments.items.length" class="empty-admin">还没有评论，去详情页留下第一印象吧。</div>
+        <article v-for="item in communityComments.items" :key="item.id" class="community-comment" @click="openDetail(item.animeId)">
           <span class="community-avatar">{{ (item.nickname || item.username || '漫').slice(0, 1) }}</span>
           <div><div><b>{{ item.nickname || item.username }}</b><small>在《{{ item.animeTitle }}》中说 · {{ formatDate(item.createdAt) }}</small></div><p>{{ item.content }}</p></div>
           <button class="like-button" :class="{ liked: item.liked }" @click.stop="toggleCommentLike(item)"><ThumbsUp :size="13" /> {{ item.likes }}</button>
         </article>
+        <div ref="commentSentinel" class="infinite-sentinel"></div>
+        <p v-if="commentsLoadingMore" class="catalog-state">正在加载更多评论...</p>
+        <p v-else-if="commentsHasMore" class="catalog-state"><button class="load-more-button" @click="communityComments.loadMore()">加载更多评论</button></p>
       </div>
 
       <aside class="social-side">
@@ -219,9 +251,12 @@ onMounted(load)
         <button class="close-button" @click="activeTopic = null"><X :size="18" /></button>
         <span class="section-kicker">TOPIC / {{ activeTopic.tag }}</span><h2>{{ activeTopic.title }}</h2>
         <p class="topic-modal-intro">{{ activeTopic.description }}</p>
-        <div class="topic-post-list">
+        <div class="topic-post-list" ref="topicPostListRef">
           <article v-for="post in topicPosts" :key="post.id" class="topic-post"><span class="community-avatar">{{ (post.author || '漫').slice(0, 1) }}</span><div><b>{{ post.author }}</b><small>{{ formatDate(post.createdAt) }}</small><p>{{ post.content }}</p></div></article>
-          <p v-if="!topicPosts.length" class="side-empty">还没有回复，来说第一句吧。</p>
+          <p v-if="!postsLoadingMore && !topicPosts.length" class="side-empty">还没有回复，来说第一句吧。</p>
+          <div ref="postSentinel" class="infinite-sentinel"></div>
+          <p v-if="postsLoadingMore" class="side-empty">加载中...</p>
+          <p v-else-if="postsHasMore" class="side-empty"><button class="load-more-button" @click="postsList.loadMore()">加载更多回复</button></p>
         </div>
         <label class="topic-reply"><textarea v-model="replyText" rows="3" placeholder="写下你的想法..."></textarea><button class="primary-button" @click="submitReply"><Send :size="15" /> 回复</button></label>
       </div>
