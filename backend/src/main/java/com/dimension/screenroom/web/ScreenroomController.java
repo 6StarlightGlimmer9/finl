@@ -123,6 +123,9 @@ public class ScreenroomController {
         if (!passwordOk) {
             return ResponseEntity.status(401).body(Map.of("message", "账号或密码错误"));
         }
+        if (user.status == UserStatus.BANNED) {
+            return ResponseEntity.status(403).body(Map.of("message", "账号已被封禁，请联系管理员"));
+        }
         return ResponseEntity.ok(issueToken(user, TokenScope.USER));
     }
 
@@ -141,6 +144,9 @@ public class ScreenroomController {
         }
         if (user.role != Role.ADMIN) {
             return ResponseEntity.status(403).body(Map.of("message", "需要管理员权限"));
+        }
+        if (user.status == UserStatus.BANNED) {
+            return ResponseEntity.status(403).body(Map.of("message", "账号已被封禁，无法登录管理后台"));
         }
         return ResponseEntity.ok(issueToken(user, TokenScope.ADMIN));
     }
@@ -764,8 +770,25 @@ public class ScreenroomController {
     @GetMapping("/admin/users/page")
     @Transactional(readOnly = true)
     public Map<String, Object> adminUsersPage(@RequestParam(defaultValue = "0") int offset,
-                                               @RequestParam(defaultValue = "10") int limit) {
-        return paginate(userRepository.findAll(), offset, limit, user -> {
+                                               @RequestParam(defaultValue = "10") int limit,
+                                               @RequestParam(defaultValue = "") String keyword,
+                                               @RequestParam(defaultValue = "ALL") String status) {
+        String query = keyword == null ? "" : keyword.trim().toLowerCase();
+        Instant now = Instant.now();
+        List<User> filtered = userRepository.findAll().stream().filter(user -> {
+            String filter = status == null ? "ALL" : status;
+            boolean statusMatch;
+            if ("BANNED".equals(filter)) statusMatch = user.status == UserStatus.BANNED;
+            else if ("ACTIVE".equals(filter)) statusMatch = user.status != UserStatus.BANNED;
+            else if ("MUTED".equals(filter)) statusMatch = user.mutedUntil != null && user.mutedUntil.isAfter(now);
+            else statusMatch = true;
+            if (!statusMatch) return false;
+            if (query.isEmpty()) return true;
+            return ((user.username == null ? "" : user.username) + " "
+                    + (user.nickname == null ? "" : user.nickname) + " "
+                    + (user.email == null ? "" : user.email)).toLowerCase().contains(query);
+        }).collect(Collectors.toList());
+        return paginate(filtered, offset, limit, user -> {
             Map<String, Object> row = new HashMap<>(userView(user));
             row.put("email", user.email);
             return row;
@@ -780,6 +803,53 @@ public class ScreenroomController {
         authTokenRepository.deleteByUserId(userId);
         userRepository.delete(user);
         return ResponseEntity.ok(Map.of("message", "用户已删除"));
+    }
+
+    // 封号：禁止登录并立即踢掉该用户所有令牌；历史内容保留（与删除用户区分）
+    @PutMapping("/admin/users/{userId}/ban")
+    @Transactional
+    public ResponseEntity<?> banUser(@PathVariable Long userId, @RequestBody(required = false) ModerationRequest request) {
+        User user = userRepository.findById(userId).orElseThrow(() -> new IllegalArgumentException("用户不存在"));
+        if (user.role == Role.ADMIN) return ResponseEntity.badRequest().body(Map.of("message", "管理员账号不能封禁"));
+        user.status = UserStatus.BANNED;
+        if (request != null && request.reason != null) user.banReason = request.reason.trim();
+        userRepository.save(user);
+        authTokenRepository.deleteByUserId(userId);
+        return ResponseEntity.ok(Map.of("message", "账号已封禁并强制下线"));
+    }
+
+    @PutMapping("/admin/users/{userId}/unban")
+    @Transactional
+    public ResponseEntity<?> unbanUser(@PathVariable Long userId) {
+        User user = userRepository.findById(userId).orElseThrow(() -> new IllegalArgumentException("用户不存在"));
+        user.status = UserStatus.ACTIVE;
+        user.banReason = null;
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of("message", "账号已解封"));
+    }
+
+    // 禁言：hours <= 0 表示永久（到期时间设为很远的将来），仅拦截发言类写操作
+    @PutMapping("/admin/users/{userId}/mute")
+    @Transactional
+    public ResponseEntity<?> muteUser(@PathVariable Long userId, @RequestBody(required = false) ModerationRequest request) {
+        User user = userRepository.findById(userId).orElseThrow(() -> new IllegalArgumentException("用户不存在"));
+        if (user.role == Role.ADMIN) return ResponseEntity.badRequest().body(Map.of("message", "管理员账号不能禁言"));
+        long hours = request == null || request.hours == null ? 24 : request.hours;
+        // TIMESTAMP 上限为 2038 年，永久禁言用一个足够远的哨兵时间（2037 年底）
+        user.mutedUntil = hours <= 0 ? Instant.parse("2037-12-31T23:59:59Z") : Instant.now().plus(hours, ChronoUnit.HOURS);
+        if (request != null && request.reason != null) user.muteReason = request.reason.trim();
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of("message", "账号已禁言"));
+    }
+
+    @PutMapping("/admin/users/{userId}/unmute")
+    @Transactional
+    public ResponseEntity<?> unmuteUser(@PathVariable Long userId) {
+        User user = userRepository.findById(userId).orElseThrow(() -> new IllegalArgumentException("用户不存在"));
+        user.mutedUntil = null;
+        user.muteReason = null;
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of("message", "已解除禁言"));
     }
 
     @GetMapping("/admin/comments")
@@ -978,6 +1048,12 @@ public class ScreenroomController {
         result.put("role", user.role.name());
         result.put("avatarUrl", user.avatarUrl);
         result.put("bio", user.bio);
+        result.put("status", user.status == null ? UserStatus.ACTIVE.name() : user.status.name());
+        result.put("banReason", user.banReason);
+        boolean muted = user.mutedUntil != null && user.mutedUntil.isAfter(Instant.now());
+        result.put("muted", muted);
+        result.put("mutedUntil", muted ? user.mutedUntil.toString() : null);
+        result.put("muteReason", muted ? user.muteReason : null);
         if (user.createdAt != null) result.put("createdAt", user.createdAt.toString());
         return result;
     }
@@ -1278,6 +1354,11 @@ public class ScreenroomController {
 
     public static class GenreNameRequest {
         @NotBlank public String name;
+    }
+
+    public static class ModerationRequest {
+        public String reason;
+        public Long hours;
     }
 
     public static class AnimeRequest {

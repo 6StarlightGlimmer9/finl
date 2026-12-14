@@ -185,3 +185,15 @@ npm.cmd run dev
 - 管理员（要求 `ADMIN` 作用域令牌）：`GET /api/admin/comments/page`、`GET /api/admin/reviews/page`、`GET /api/admin/users/page`
 
 管理端评论审核 / 漫评管理 / 用户管理 / 作品列表，以及主站番剧库 / 漫评 / 社群全站评论 / 话题回复 / 作品详情评论，均已接入上述分页接口。
+
+### 用户封禁与禁言
+
+`users` 表新增 `status`（`ACTIVE` / `BANNED`）、`ban_reason`、`muted_until`、`mute_reason` 四列（旧库执行 `database/acgn_screenroom.sql` 时幂等补列）。管理端「用户管理」支持按用户名/昵称/邮箱搜索与按状态筛选，并对每个普通用户执行封号 / 解封、禁言 / 解禁、删除（均带二次确认弹窗，封号/禁言可填原因，禁言时长可选 1 小时 / 1 天 / 7 天 / 永久）。
+
+- 封号：禁止登录（返回 403），并删除该用户全部令牌使已登录会话立即失效；账号状态校验在 `AuthInterceptor`，历史内容保留，与「删除用户」级联清除数据区分开。
+- 禁言：仅拦截发言类写操作（作品评论、漫评、社群话题、话题回复，返回 403），不影响登录、浏览、点赞与评分；到期自动失效，无需定时任务。
+- 管理员账号一律受保护，封号 / 禁言 / 删除均被后端拒绝。
+
+对应接口（均要求 `ADMIN` 作用域令牌）：`PUT /api/admin/users/{id}/ban`（body 可选 `reason`）、`PUT /api/admin/users/{id}/unban`、`PUT /api/admin/users/{id}/mute`（body `{ hours, reason }`，`hours<=0` 为永久）、`PUT /api/admin/users/{id}/unmute`；`GET /api/admin/users/page` 另支持 `keyword`、`status`（`ALL` / `ACTIVE` / `MUTED` / `BANNED`）筛选。
+
+管理端的封面图由 `admin/vite.config.js` 的 `publicDir` 直接复用 `frontend/public/covers`，因此后台缩略图与主站一致、构建产物也包含封面。

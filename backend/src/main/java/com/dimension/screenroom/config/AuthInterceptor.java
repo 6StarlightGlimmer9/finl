@@ -4,6 +4,7 @@ import com.dimension.screenroom.domain.AuthToken;
 import com.dimension.screenroom.domain.Role;
 import com.dimension.screenroom.domain.TokenScope;
 import com.dimension.screenroom.domain.User;
+import com.dimension.screenroom.domain.UserStatus;
 import com.dimension.screenroom.repository.AuthTokenRepository;
 import com.dimension.screenroom.util.PasswordUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +46,17 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         User user = token.user;
+        // 封禁账号即使持有未过期令牌也一律拒绝，返回 401 让前端自动清除登录态
+        if (user.status == UserStatus.BANNED) {
+            writeError(response, 401, "账号已被封禁，请联系管理员");
+            return false;
+        }
+        // 禁言仅拦截发言类写操作，保留登录、浏览与点赞等只读/互动能力
+        if ("POST".equalsIgnoreCase(request.getMethod()) && isSpeechPath(path)
+                && user.mutedUntil != null && user.mutedUntil.isAfter(Instant.now())) {
+            writeError(response, 403, "账号已被禁言，暂时无法发表内容");
+            return false;
+        }
         request.setAttribute("currentUser", user);
         request.setAttribute("authToken", token);
 
@@ -54,6 +66,13 @@ public class AuthInterceptor implements HandlerInterceptor {
             return false;
         }
         return true;
+    }
+
+    private boolean isSpeechPath(String path) {
+        return path.equals("/api/reviews")
+                || path.equals("/api/community/topics")
+                || path.matches("/api/anime/\\d+/comments")
+                || path.matches("/api/community/topics/\\d+/posts");
     }
 
     private boolean isPublic(String path, String method) {

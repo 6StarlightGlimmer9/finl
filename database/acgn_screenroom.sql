@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS users (
   role ENUM('USER','ADMIN') NOT NULL DEFAULT 'USER' COMMENT '角色：普通用户 / 管理员',
   avatar_url VARCHAR(500) COMMENT '头像地址',
   bio VARCHAR(255) COMMENT '个人简介',
+  status ENUM('ACTIVE','BANNED') NOT NULL DEFAULT 'ACTIVE' COMMENT '账号状态：正常 / 已封禁',
+  ban_reason VARCHAR(255) COMMENT '封禁原因',
+  muted_until TIMESTAMP NULL COMMENT '禁言到期时间，NULL 或已过期表示未禁言',
+  mute_reason VARCHAR(255) COMMENT '禁言原因',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '注册时间'
 ) ENGINE=InnoDB COMMENT='用户表';
 
@@ -230,6 +234,25 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @has_user_created = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'created_at');
 SET @sql = IF(@has_user_created = 0, 'ALTER TABLE users ADD COLUMN created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- 2.1.2 账号封禁 / 禁言字段（管理员用户管理用）
+SET @has_user_status = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'status');
+SET @sql = IF(@has_user_status = 0, 'ALTER TABLE users ADD COLUMN status ENUM(''ACTIVE'',''BANNED'') NOT NULL DEFAULT ''ACTIVE'' COMMENT ''账号状态：正常 / 已封禁'' AFTER bio', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_ban_reason = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'ban_reason');
+SET @sql = IF(@has_ban_reason = 0, 'ALTER TABLE users ADD COLUMN ban_reason VARCHAR(255) COMMENT ''封禁原因'' AFTER status', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_muted_until = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'muted_until');
+SET @sql = IF(@has_muted_until = 0, 'ALTER TABLE users ADD COLUMN muted_until TIMESTAMP NULL COMMENT ''禁言到期时间，NULL 或已过期表示未禁言'' AFTER ban_reason', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_mute_reason = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'mute_reason');
+SET @sql = IF(@has_mute_reason = 0, 'ALTER TABLE users ADD COLUMN mute_reason VARCHAR(255) COMMENT ''禁言原因'' AFTER muted_until', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+UPDATE users SET status = 'ACTIVE' WHERE status IS NULL OR status = '';
 
 -- 2.1.1 旧库密码列改为明文列
 SET @has_password = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'password');

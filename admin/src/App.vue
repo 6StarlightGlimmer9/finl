@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
-  Activity, BarChart3, Film, Image as ImageIcon, LogOut, MessageCircle, Pencil, Plus,
-  RotateCcw, Save, ShieldCheck, Tags, Trash2, Users, Check, X
+  Activity, Ban, BarChart3, Film, Image as ImageIcon, LogOut, MessageCircle, Pencil, Plus,
+  RotateCcw, Save, Search, ShieldCheck, Tags, Trash2, Users, Volume2, VolumeX, Check, X
 } from 'lucide-vue-next'
 import { adminJson, clearStoredAdmin, getStoredAdmin, onAuthExpired, setStoredAdmin } from './api'
 import { useInfiniteList } from './useInfiniteList'
@@ -36,9 +36,20 @@ const reviewFeed = useInfiniteList({
   limit: PAGE_LIMIT, immediate: false,
   fetcher: (offset, limit) => adminJson(`/api/admin/reviews/page?offset=${offset}&limit=${limit}`)
 })
+// 用户列表的搜索与状态筛选（交给后端分页前过滤）
+const userKeyword = ref('')
+const userStatusFilter = ref('ALL')
 const userFeed = useInfiniteList({
   limit: PAGE_LIMIT, immediate: false,
-  fetcher: (offset, limit) => adminJson(`/api/admin/users/page?offset=${offset}&limit=${limit}`)
+  fetcher: (offset, limit) => adminJson(
+    `/api/admin/users/page?offset=${offset}&limit=${limit}`
+    + `&keyword=${encodeURIComponent(userKeyword.value.trim())}&status=${userStatusFilter.value}`
+  )
+})
+let userFilterTimer = null
+watch([userKeyword, userStatusFilter], () => {
+  window.clearTimeout(userFilterTimer)
+  userFilterTimer = window.setTimeout(() => userFeed.reload(), 250)
 })
 const animeFeed = useInfiniteList({
   limit: PAGE_LIMIT, immediate: false,
@@ -246,12 +257,53 @@ async function deleteGenre(item) {
     show('标签已删除')
   } catch (error) { show(error.message, true) }
 }
-async function removeUser(item) {
-  if (item.role === 'ADMIN') { show('管理员账号受保护，不能删除', true); return }
+// 用户管理操作弹窗：delete / ban / unban / mute / unmute
+const moderation = reactive({ open: false, action: '', user: null, reason: '', hours: 24 })
+const moderationMeta = {
+  delete: { title: '删除用户', desc: '将永久删除该账号及其评分、评论、漫评、点赞等关联数据，且不可恢复。' },
+  ban: { title: '封禁账号', desc: '封号后该用户将被强制下线、无法登录，历史内容保留。' },
+  unban: { title: '解除封禁', desc: '恢复该账号的登录与使用权限。' },
+  mute: { title: '禁言账号', desc: '禁言期间该用户仍可登录浏览，但不能发表评论、漫评与社群内容。' },
+  unmute: { title: '解除禁言', desc: '立即恢复该用户发表内容的能力。' }
+}
+const muteDurations = [
+  { value: 1, label: '1 小时' },
+  { value: 24, label: '1 天' },
+  { value: 168, label: '7 天' },
+  { value: 0, label: '永久' }
+]
+function openModeration(item, action) {
+  if (item.role === 'ADMIN') { show('管理员账号受保护，无法操作', true); return }
+  moderation.open = true
+  moderation.action = action
+  moderation.user = item
+  moderation.reason = ''
+  moderation.hours = 24
+}
+function closeModeration() { moderation.open = false }
+function isMuted(item) { return !!item?.mutedUntil }
+function mutedLabel(item) {
+  if (!item?.mutedUntil) return ''
+  if (item.mutedUntil.startsWith('2037-12-31')) return '永久禁言'
+  return `禁言至 ${formatDate(item.mutedUntil)}`
+}
+async function confirmModeration() {
+  if (!moderation.user) return
+  const action = moderation.action
+  const id = moderation.user.userId
   try {
-    await adminJson(`/api/admin/users/${item.userId}`, { method: 'DELETE' })
+    if (action === 'delete') {
+      await adminJson(`/api/admin/users/${id}`, { method: 'DELETE' })
+    } else if (action === 'ban' || action === 'mute') {
+      const body = { reason: moderation.reason.trim() }
+      if (action === 'mute') body.hours = Number(moderation.hours)
+      await adminJson(`/api/admin/users/${id}/${action}`, { method: 'PUT', body: JSON.stringify(body) })
+    } else {
+      await adminJson(`/api/admin/users/${id}/${action}`, { method: 'PUT' })
+    }
+    moderation.open = false
     await userFeed.reload()
-    show('用户已删除')
+    show(`${moderationMeta[action].title}成功`)
   } catch (error) { show(error.message, true) }
 }
 
@@ -365,8 +417,56 @@ onUnmounted(() => { if (offAuthExpired) offAuthExpired() })
     </div>
 
     <!-- 用户管理 -->
-    <div v-else-if="activeTab === 'users'" class="reveal-up">
-      <section class="admin-panel"><div class="subheading"><h2><Users :size="17" /> 注册用户</h2><button @click="loadAll">刷新</button></div><div class="user-table"><div class="user-row user-head"><span>用户</span><span>邮箱</span><span>角色</span><span>注册时间</span><span>操作</span></div><div v-for="item in users" :key="item.userId" class="user-row"><span><b class="table-avatar">{{ (item.nickname || item.username)[0] }}</b>{{ item.nickname || item.username }} <small>({{ item.username }})</small></span><span>{{ item.email }}</span><span><i :class="{ admin: item.role === 'ADMIN' }">{{ item.role === 'ADMIN' ? '管理员' : '普通用户' }}</i></span><span>{{ formatDate(item.createdAt) }}</span><button v-if="item.role !== 'ADMIN'" title="删除用户" @click="removeUser(item)"><Trash2 :size="15" /></button><span v-else class="protected">受保护</span></div></div><div ref="userSentinel" class="infinite-sentinel"></div><p v-if="userLoading" class="load-hint">加载更多用户...</p><p v-else-if="!userHasMore && users.length" class="load-hint muted">已加载全部 {{ userTotal }} 位用户</p></section>
+    <div v-else-if="activeTab === 'users'" class="reveal-up user-management">
+      <section class="admin-panel">
+        <div class="subheading"><h2><Users :size="17" /> 注册用户</h2><span>共 {{ userTotal }} 位</span></div>
+        <div class="user-toolbar">
+          <label class="user-search"><Search :size="15" /><input v-model="userKeyword" placeholder="搜索用户名 / 昵称 / 邮箱" /></label>
+          <div class="user-filter-tabs">
+            <button v-for="opt in [{ value:'ALL', label:'全部' }, { value:'ACTIVE', label:'正常' }, { value:'MUTED', label:'禁言中' }, { value:'BANNED', label:'已封禁' }]" :key="opt.value" :class="{ active: userStatusFilter === opt.value }" @click="userStatusFilter = opt.value">{{ opt.label }}</button>
+          </div>
+        </div>
+        <div class="user-table">
+          <div class="user-row user-head"><span>用户</span><span>邮箱</span><span>角色</span><span>状态</span><span>注册时间</span><span>操作</span></div>
+          <div v-for="item in users" :key="item.userId" class="user-row" :class="{ 'is-banned': item.status === 'BANNED' }">
+            <span><b class="table-avatar">{{ (item.nickname || item.username)[0] }}</b>{{ item.nickname || item.username }} <small>({{ item.username }})</small></span>
+            <span>{{ item.email }}</span>
+            <span><i :class="{ admin: item.role === 'ADMIN' }">{{ item.role === 'ADMIN' ? '管理员' : '普通用户' }}</i></span>
+            <span>
+              <em v-if="item.status === 'BANNED'" class="status-badge banned" :title="item.banReason">已封禁</em>
+              <em v-else-if="isMuted(item)" class="status-badge muted" :title="item.muteReason">{{ mutedLabel(item) }}</em>
+              <em v-else class="status-badge active">正常</em>
+            </span>
+            <span>{{ formatDate(item.createdAt) }}</span>
+            <span class="user-actions">
+              <template v-if="item.role !== 'ADMIN'">
+                <button v-if="item.status === 'BANNED'" title="解除封禁" @click="openModeration(item, 'unban')"><RotateCcw :size="15" /></button>
+                <button v-else title="封禁账号" @click="openModeration(item, 'ban')"><Ban :size="15" /></button>
+                <button v-if="isMuted(item)" title="解除禁言" @click="openModeration(item, 'unmute')"><Volume2 :size="15" /></button>
+                <button v-else title="禁言账号" @click="openModeration(item, 'mute')"><VolumeX :size="15" /></button>
+                <button title="删除用户" @click="openModeration(item, 'delete')"><Trash2 :size="15" /></button>
+              </template>
+              <span v-else class="protected">受保护</span>
+            </span>
+          </div>
+        </div>
+        <p v-if="!users.length && !userLoading" class="empty-admin">没有匹配的用户。</p>
+        <div ref="userSentinel" class="infinite-sentinel"></div>
+        <p v-if="userLoading" class="load-hint">加载更多用户...</p>
+        <p v-else-if="!userHasMore && users.length" class="load-hint muted">已加载全部 {{ userTotal }} 位用户</p>
+      </section>
+    </div>
+
+    <!-- 用户管理操作确认弹窗 -->
+    <div v-if="moderation.open" class="modal-backdrop" @click.self="closeModeration">
+      <div class="moderation-modal">
+        <div class="moderation-modal-head"><h2>{{ moderationMeta[moderation.action].title }}</h2><button class="modal-close" @click="closeModeration"><X :size="18" /></button></div>
+        <p class="moderation-desc">{{ moderationMeta[moderation.action].desc }}</p>
+        <div class="moderation-target"><b class="table-avatar">{{ (moderation.user?.nickname || moderation.user?.username || '?')[0] }}</b><span><b>{{ moderation.user?.nickname || moderation.user?.username }}</b><small>{{ moderation.user?.email }}</small></span></div>
+        <label v-if="moderation.action === 'mute'" class="moderation-field">禁言时长<select v-model.number="moderation.hours"><option v-for="d in muteDurations" :key="d.value" :value="d.value">{{ d.label }}</option></select></label>
+        <label v-if="moderation.action === 'ban' || moderation.action === 'mute'" class="moderation-field">操作原因<textarea v-model="moderation.reason" rows="2" placeholder="选填，便于日后审计"></textarea></label>
+        <div class="moderation-actions"><button class="ghost-button" @click="closeModeration">取消</button><button class="primary-button" :class="{ danger: moderation.action === 'delete' || moderation.action === 'ban' }" @click="confirmModeration">确认{{ moderationMeta[moderation.action].title }}</button></div>
+      </div>
     </div>
 
     <p v-if="notice" class="admin-notice" :class="{ error: noticeError }">{{ notice }}</p>

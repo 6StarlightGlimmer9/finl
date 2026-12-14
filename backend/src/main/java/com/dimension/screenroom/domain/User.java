@@ -18,5 +18,11 @@ public class User {
     public Role role = Role.USER;
     @Column(name = "avatar_url") public String avatarUrl;
     public String bio;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, columnDefinition = "enum('ACTIVE','BANNED')")
+    public UserStatus status = UserStatus.ACTIVE;
+    @Column(name = "ban_reason") public String banReason;
+    @Column(name = "muted_until") public Instant mutedUntil;
+    @Column(name = "mute_reason") public String muteReason;
     @Column(name = "created_at", insertable = false, updatable = false) public Instant createdAt;
 }
