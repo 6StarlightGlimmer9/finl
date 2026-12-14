@@ -46,7 +46,11 @@ export function useInfiniteList(options) {
       total.value = Number(result?.total ?? items.value.length)
       hasMore.value = !!result?.hasMore && batch.length > 0
     } catch (e) {
-      if (stamp === loadStamp) error.value = e?.message || '加载失败'
+      if (stamp === loadStamp) {
+        error.value = e?.message || '加载失败'
+        // 失败即停止分页：否则 hasMore 保持 true，哨兵会被反复观察形成无限重试
+        hasMore.value = false
+      }
     } finally {
       if (stamp === loadStamp) {
         loading.value = false

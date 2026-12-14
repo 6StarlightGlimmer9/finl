@@ -301,7 +301,7 @@ onUnmounted(() => {
         <div class="section-heading"><div><span class="section-kicker">VISUAL INDEX</span><h2>本周海报墙</h2></div><button class="more-link" @click="navigate('番剧')">进入番剧库 <ChevronRight :size="16" /></button></div>
         <div class="poster-grid"><article v-for="(poster, index) in posters" :key="poster.title" class="poster-card reveal-up" :class="{ 'delay-1': index % 2 === 1 }" @click="openDetail(poster.id)"><img :src="poster.image" :alt="poster.title" /><div><span>{{ poster.label }}</span><h3>{{ poster.title }}</h3></div></article></div>
       </section>
-      <section class="topic-strip wrap"><div><span class="section-kicker">WATCHING TOGETHER</span><h2>正在放映的故事，也正在被讨论</h2><p>一部作品播完之后，故事还可以继续：在漫评里读完整的观看理由，在社群里接上话题、回复、小组与放映会，让不同账号留下的判断彼此照面，也让下一次打开页面时有新的讨论可看。</p></div><div class="topic-actions"><button @click="navigate('漫评')"><PenLine :size="16" /> 精选漫评</button><button @click="navigate('社群')"><Users :size="16" /> 进入社群</button></div></section>
+      <section class="topic-strip wrap"><div><span class="section-kicker">WATCHING TOGETHER</span><h2>正在放映的故事，也正在被讨论</h2><p>一部作品播完之后，故事还可以继续：在漫评里读完整的观看理由，在社群里接上话题、回复、小组与放映会，让不同账号留下的判断彼此照面，也让下一次打开页面时有新的讨论可看。</p></div></section>
     </main>
     <main v-else>
       <AnimeListView v-if="currentPage === '番剧' || currentPage === '电影'" />

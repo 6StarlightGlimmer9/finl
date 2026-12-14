@@ -20,9 +20,11 @@ const communityComments = useInfiniteList({
   immediate: false,
   fetcher: (offset, limit) => apiJson(`/api/community/comments/page?offset=${offset}&limit=${limit}`)
 })
+const communityLatestComments = communityComments.items
 const commentSentinel = communityComments.sentinelRef
 const commentsLoadingMore = communityComments.loading
 const commentsHasMore = communityComments.hasMore
+const commentsError = communityComments.error
 
 // 话题详情回复：以弹窗内的 .topic-post-list 为滚动容器
 const topicPostListRef = ref(null)
@@ -214,9 +216,10 @@ onMounted(load)
         </article>
 
         <div class="subheading" style="margin-top:24px"><h2>全站最新评论</h2><span>来自真实用户，可直接点赞</span></div>
-        <div v-if="commentsLoadingMore && !communityComments.items.length" class="catalog-state">正在加载评论...</div>
-        <div v-else-if="!communityComments.items.length" class="empty-admin">还没有评论，去详情页留下第一印象吧。</div>
-        <article v-for="item in communityComments.items" :key="item.id" class="community-comment" @click="openDetail(item.animeId)">
+        <div v-if="commentsLoadingMore && !communityLatestComments.length" class="catalog-state">正在加载评论...</div>
+        <div v-else-if="commentsError && !communityLatestComments.length" class="catalog-state error">{{ commentsError }}</div>
+        <div v-else-if="!communityLatestComments.length" class="empty-admin">还没有评论，去详情页留下第一印象吧。</div>
+        <article v-for="item in communityLatestComments" :key="item.id" class="community-comment" @click="openDetail(item.animeId)">
           <span class="community-avatar">{{ (item.nickname || item.username || '漫').slice(0, 1) }}</span>
           <div><div><b>{{ item.nickname || item.username }}</b><small>在《{{ item.animeTitle }}》中说 · {{ formatDate(item.createdAt) }}</small></div><p>{{ item.content }}</p></div>
           <button class="like-button" :class="{ liked: item.liked }" @click.stop="toggleCommentLike(item)"><ThumbsUp :size="13" /> {{ item.likes }}</button>
