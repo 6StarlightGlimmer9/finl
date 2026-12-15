@@ -37,7 +37,7 @@
 .editorial-meta div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .editorial-meta b { font-size: 13px; }
 .editorial-meta small { color: var(--muted); font-size: 11px; }
-.editorial-score { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 999px; background: #fff0f4; color: var(--pink); font-weight: 800; font-size: 12px; }
+.editorial-score { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 999px; background: var(--brand-soft); color: var(--pink); font-weight: 800; font-size: 12px; }
 .editorial-card h2 { font-size: 21px; margin: 14px 0 10px; line-height: 1.4; }
 .editorial-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .editorial-tags span { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--line); color: var(--muted); font-size: 11px; }
@@ -71,10 +71,10 @@
 .community-comment { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
 .community-comment > div { flex: 1; min-width: 0; }
 .community-comment .like-button { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 11px; white-space: nowrap; }
-.community-comment .like-button.liked { color: var(--pink); background: #fff0f4; }
+.community-comment .like-button.liked { color: var(--pink); background: var(--brand-soft); }
 .group-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .group-row > div:nth-child(2) { flex: 1; min-width: 0; }
-.group-row button.joined { background: #fff0f4; color: var(--pink); }
+.group-row button.joined { background: var(--brand-soft); color: var(--pink); }
 .event-card { background: linear-gradient(145deg, #211a24, #5b2b4d); color: #fff; border-color: transparent; }
 .event-title { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
 .event-card p { font-size: 12px; line-height: 1.7; opacity: .82; }

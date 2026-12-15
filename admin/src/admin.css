@@ -8,7 +8,7 @@
   padding: 32px 16px;
   background: radial-gradient(circle at 30% 20%, rgba(236, 72, 130, .12), transparent 45%),
               radial-gradient(circle at 80% 80%, rgba(90, 103, 216, .12), transparent 45%),
-              var(--bg, #0f1115);
+              #0f1115;
 }
 .admin-login-card {
   width: 100%;
@@ -60,6 +60,8 @@
 .infinite-sentinel { height: 1px; width: 100%; clear: both; }
 .load-hint { margin: 14px 0 2px; text-align: center; font-size: 12px; color: #ec4895; }
 .load-hint.muted { color: #8b90a0; }
+/* 社群/标签列表各自独立滚动，哨兵位于容器底部触发下一批加载 */
+.infinite-scroll-box { max-height: 520px; overflow-y: auto; overscroll-behavior: contain; }
 
 /* 用户管理：表格基础布局（管理端独立定义，不依赖主站 account.css） */
 .user-row { display: grid; align-items: center; gap: 10px; border-top: 1px solid var(--line, rgba(255,255,255,.1)); padding: 12px 4px; font-size: 12px; color: var(--muted, #9aa0ae); }

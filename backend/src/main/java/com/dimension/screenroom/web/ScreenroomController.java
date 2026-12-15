@@ -267,8 +267,26 @@ public class ScreenroomController {
                                           @RequestParam(defaultValue = "default") String sortBy,
                                           @RequestParam(defaultValue = "0") int offset,
                                           @RequestParam(defaultValue = "10") int limit) {
+        return buildAnimePage(mediaType, genre, status, keyword, sortBy, offset, limit);
+    }
+
+    // 管理端作品列表需要同时展示番剧与电影，mediaType 默认 ALL 时不做类型过滤
+    @GetMapping("/admin/anime/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminAnimePage(@RequestParam(defaultValue = "ALL") String mediaType,
+                                              @RequestParam(defaultValue = "全部") String genre,
+                                              @RequestParam(defaultValue = "全部") String status,
+                                              @RequestParam(defaultValue = "") String keyword,
+                                              @RequestParam(defaultValue = "default") String sortBy,
+                                              @RequestParam(defaultValue = "0") int offset,
+                                              @RequestParam(defaultValue = "10") int limit) {
+        return buildAnimePage(mediaType, genre, status, keyword, sortBy, offset, limit);
+    }
+
+    private Map<String, Object> buildAnimePage(String mediaType, String genre, String status,
+                                               String keyword, String sortBy, int offset, int limit) {
         List<Anime> filtered = animeRepository.findAllByOrderBySortOrderAscScoreDesc().stream()
-                .filter(anime -> anime.mediaType == null || anime.mediaType.name().equals(mediaType))
+                .filter(anime -> "ALL".equals(mediaType) || anime.mediaType == null || anime.mediaType.name().equals(mediaType))
                 .filter(anime -> "全部".equals(genre) || (anime.genres != null && anime.genres.stream()
                         .anyMatch(item -> item.name.equals(genre))))
                 .filter(anime -> "全部".equals(status) || (anime.status != null && anime.status.name().equals(status)))
@@ -294,14 +312,21 @@ public class ScreenroomController {
             filtered.sort((a, b) -> a.score.compareTo(b.score));
         }
         Map<String, Object> result = paginate(filtered, offset, limit, this::toAnimeResponse);
-        // 筛选栏需要完整的标签集合，与当前媒体类型无关地返回全部标签
+        // 筛选栏需要完整的标签集合，与当前媒体类型无关地返回全部标签。
+        // Anime.genres 是 HashSet，遍历顺序不稳定；按 genres 表 id 排序，保证每次请求返回相同顺序
+        Set<String> usedNames = new HashSet<>();
+        animeRepository.findAll().forEach(anime -> {
+            if (anime.genres != null) anime.genres.forEach(item -> usedNames.add(item.name));
+        });
         List<String> allGenres = new ArrayList<>();
         allGenres.add("全部");
-        animeRepository.findAll().forEach(anime -> {
-            if (anime.genres != null) anime.genres.forEach(item -> {
-                if (!allGenres.contains(item.name)) allGenres.add(item.name);
-            });
-        });
+        genreRepository.findAll().stream()
+                .sorted((left, right) -> Long.compare(left.id, right.id))
+                .map(row -> row.name)
+                .filter(usedNames::contains)
+                .forEach(name -> {
+                    if (!allGenres.contains(name)) allGenres.add(name);
+                });
         result.put("genres", allGenres);
         return result;
     }
@@ -953,6 +978,37 @@ public class ScreenroomController {
         return result;
     }
 
+    // 管理端社群内容列表：话题 / 小组 / 放映会合并后按时间倒序分页
+    @GetMapping("/admin/community/items/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminCommunityItemsPage(@RequestParam(defaultValue = "0") int offset,
+                                                       @RequestParam(defaultValue = "10") int limit) {
+        List<CommunityItem> items = new ArrayList<>();
+        items.addAll(communityItemRepository.findByKindOrderByCreatedAtDesc(CommunityItemKind.TOPIC));
+        items.addAll(communityItemRepository.findByKindOrderByCreatedAtDesc(CommunityItemKind.GROUP));
+        items.addAll(communityItemRepository.findByKindOrderByCreatedAtDesc(CommunityItemKind.EVENT));
+        items.sort((left, right) -> {
+            Instant a = left.createdAt == null ? Instant.EPOCH : left.createdAt;
+            Instant b = right.createdAt == null ? Instant.EPOCH : right.createdAt;
+            return b.compareTo(a);
+        });
+        return paginate(items, offset, limit, item -> toCommunityItemMap(item, null));
+    }
+
+    // 管理端话题回复列表：按时间倒序分页
+    @GetMapping("/admin/community/posts/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminCommunityPostsPage(@RequestParam(defaultValue = "0") int offset,
+                                                       @RequestParam(defaultValue = "10") int limit) {
+        List<TopicPost> posts = topicPostRepository.findAll().stream()
+                .sorted((left, right) -> {
+                    Instant a = left.createdAt == null ? Instant.EPOCH : left.createdAt;
+                    Instant b = right.createdAt == null ? Instant.EPOCH : right.createdAt;
+                    return b.compareTo(a);
+                }).collect(Collectors.toList());
+        return paginate(posts, offset, limit, this::toAdminTopicPostMap);
+    }
+
     @DeleteMapping("/admin/community/{itemId}")
     @Transactional
     public ResponseEntity<?> deleteCommunityItem(@PathVariable Long itemId) {
@@ -976,6 +1032,17 @@ public class ScreenroomController {
     @GetMapping("/admin/genres")
     @Transactional(readOnly = true)
     public List<Map<String, Object>> adminGenres() {
+        return buildAdminGenreRows();
+    }
+
+    @GetMapping("/admin/genres/page")
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminGenresPage(@RequestParam(defaultValue = "0") int offset,
+                                               @RequestParam(defaultValue = "10") int limit) {
+        return paginate(buildAdminGenreRows(), offset, limit, row -> row);
+    }
+
+    private List<Map<String, Object>> buildAdminGenreRows() {
         List<Anime> animes = animeRepository.findAll();
         return genreRepository.findAll().stream().map(genre -> {
             Map<String, Object> row = new HashMap<>();

@@ -23,9 +23,6 @@ const loginError = ref('')
 // 数据
 const overview = ref({ users: 0, anime: 0, ratings: 0, comments: 0, averageScore: 0 })
 const analytics = ref({ categories: [], statuses: [], topAnime: [], ratingHistogram: new Array(10).fill(0), watchStats: [], activity: [], activeUsers: 0 })
-const community = ref({ topics: [], groups: [], events: [], posts: [] })
-const genres = ref([])
-
 // 大列表采用滚动分页：首屏仅加载 10 条，滚动到底部再加载下一批
 const PAGE_LIMIT = 10
 const commentFeed = useInfiniteList({
@@ -51,14 +48,35 @@ watch([userKeyword, userStatusFilter], () => {
   window.clearTimeout(userFilterTimer)
   userFilterTimer = window.setTimeout(() => userFeed.reload(), 250)
 })
+// 管理端作品列表必须同时展示番剧与电影，走 admin 分页接口（mediaType 默认 ALL）
 const animeFeed = useInfiniteList({
   limit: PAGE_LIMIT, immediate: false,
-  fetcher: (offset, limit) => adminJson(`/api/anime/page?offset=${offset}&limit=${limit}`)
+  fetcher: (offset, limit) => adminJson(`/api/admin/anime/page?offset=${offset}&limit=${limit}`)
+})
+// 社群管理两个独立列表：话题/小组/放映会 与 话题回复，各自独立滚动容器与分页
+const communityItemRoot = ref(null)
+const communityItemFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false, rootRef: communityItemRoot,
+  fetcher: (offset, limit) => adminJson(`/api/admin/community/items/page?offset=${offset}&limit=${limit}`)
+})
+const communityPostRoot = ref(null)
+const communityPostFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false, rootRef: communityPostRoot,
+  fetcher: (offset, limit) => adminJson(`/api/admin/community/posts/page?offset=${offset}&limit=${limit}`)
+})
+// 标签管理同样改为滚动加载
+const genreRoot = ref(null)
+const genreFeed = useInfiniteList({
+  limit: PAGE_LIMIT, immediate: false, rootRef: genreRoot,
+  fetcher: (offset, limit) => adminJson(`/api/admin/genres/page?offset=${offset}&limit=${limit}`)
 })
 const comments = commentFeed.items
 const reviews = reviewFeed.items
 const users = userFeed.items
 const anime = animeFeed.items
+const communityItems = communityItemFeed.items
+const communityPosts = communityPostFeed.items
+const genres = genreFeed.items
 // 模板中使用的哨兵与状态（模板只解包顶层 ref）
 const commentSentinel = commentFeed.sentinelRef
 const commentLoading = commentFeed.loading
@@ -76,6 +94,18 @@ const animeSentinel = animeFeed.sentinelRef
 const animeLoading = animeFeed.loading
 const animeHasMore = animeFeed.hasMore
 const animeTotal = animeFeed.total
+const communityItemSentinel = communityItemFeed.sentinelRef
+const communityItemLoading = communityItemFeed.loading
+const communityItemHasMore = communityItemFeed.hasMore
+const communityItemTotal = communityItemFeed.total
+const communityPostSentinel = communityPostFeed.sentinelRef
+const communityPostLoading = communityPostFeed.loading
+const communityPostHasMore = communityPostFeed.hasMore
+const communityPostTotal = communityPostFeed.total
+const genreSentinel = genreFeed.sentinelRef
+const genreLoading = genreFeed.loading
+const genreHasMore = genreFeed.hasMore
+const genreTotal = genreFeed.total
 
 const form = reactive({
   id: null, title: '', originalTitle: '', summary: '', coverUrl: '', pvUrl: '',
@@ -147,20 +177,19 @@ function logout() {
 
 async function loadAll() {
   try {
-    // 统计/社群/标签数据量小，仍一次性加载；大列表走滚动分页
-    const [overviewData, analyticsData, communityData, genreData] = await Promise.all([
+    // 统计数据一次性加载；所有列表（含社群、标签）均走滚动分页
+    const [overviewData, analyticsData] = await Promise.all([
       adminJson('/api/admin/overview'),
-      adminJson('/api/admin/analytics'),
-      adminJson('/api/admin/community'),
-      adminJson('/api/admin/genres')
+      adminJson('/api/admin/analytics')
     ])
     overview.value = overviewData
     analytics.value = analyticsData
-    community.value = communityData
-    genres.value = genreData
     await Promise.all([
       commentFeed.reload(),
       reviewFeed.reload(),
+      communityItemFeed.reload(),
+      communityPostFeed.reload(),
+      genreFeed.reload(),
       userFeed.reload(),
       animeFeed.reload()
     ])
@@ -219,14 +248,14 @@ async function deleteReview(item) {
 async function deleteCommunityItem(item) {
   try {
     await adminJson(`/api/admin/community/${item.id}`, { method: 'DELETE' })
-    await loadAll()
+    await Promise.all([communityItemFeed.reload(), communityPostFeed.reload()])
     show('社群内容及其回复已删除')
   } catch (error) { show(error.message, true) }
 }
 async function deletePost(item) {
   try {
     await adminJson(`/api/admin/community/posts/${item.id}`, { method: 'DELETE' })
-    community.value.posts = community.value.posts.filter(row => row.id !== item.id)
+    await communityPostFeed.reload()
     show('回复已删除')
   } catch (error) { show(error.message, true) }
 }
@@ -236,7 +265,7 @@ async function createGenre() {
   try {
     await adminJson('/api/admin/genres', { method: 'POST', body: JSON.stringify({ name }) })
     genreName.value = ''
-    await loadAll()
+    await genreFeed.reload()
     show(`标签「${name}」已创建`)
   } catch (error) { show(error.message, true) }
 }
@@ -245,7 +274,7 @@ async function renameGenre(item) {
   if (!name || !name.trim() || name.trim() === item.name) return
   try {
     await adminJson(`/api/admin/genres/${item.id}`, { method: 'PUT', body: JSON.stringify({ name: name.trim() }) })
-    await loadAll()
+    await genreFeed.reload()
     show('标签已改名')
   } catch (error) { show(error.message, true) }
 }
@@ -253,7 +282,7 @@ async function deleteGenre(item) {
   if (item.count > 0) { show('该标签仍被作品引用，不能删除', true); return }
   try {
     await adminJson(`/api/admin/genres/${item.id}`, { method: 'DELETE' })
-    genres.value = genres.value.filter(row => row.id !== item.id)
+    await genreFeed.reload()
     show('标签已删除')
   } catch (error) { show(error.message, true) }
 }
@@ -383,17 +412,19 @@ onUnmounted(() => { if (offAuthExpired) offAuthExpired() })
     <!-- 社群管理 -->
     <div v-else-if="activeTab === 'community'" class="reveal-up">
       <div class="admin-grid">
-        <section class="admin-panel"><div class="subheading"><h2><Users :size="17" /> 话题 / 小组 / 放映会</h2></div><p v-if="!community.topics.length && !community.groups.length && !community.events.length" class="empty-admin">暂无社群内容。</p><div v-for="item in [...community.topics, ...community.groups, ...community.events]" :key="item.id" class="admin-comment"><span><b>[{{ item.kind }}] {{ item.title }}</b><small>{{ item.author }} · {{ item.postCount }} 回复 · {{ item.memberCount }} 成员</small></span><button title="删除（含其回复）" @click="deleteCommunityItem(item)"><Trash2 :size="15" /></button></div></section>
-        <section class="admin-panel"><div class="subheading"><h2><MessageCircle :size="17" /> 话题回复</h2></div><p v-if="!community.posts.length" class="empty-admin">暂无回复。</p><div v-for="item in community.posts" :key="item.id" class="admin-comment"><span><b>{{ item.author }}</b><small>《{{ item.topicTitle }}》· {{ item.content }}</small></span><button title="删除回复" @click="deletePost(item)"><Trash2 :size="15" /></button></div></section>
+        <section class="admin-panel"><div class="subheading"><h2><Users :size="17" /> 话题 / 小组 / 放映会</h2><span>共 {{ communityItemTotal }} 条</span></div><p v-if="!communityItems.length && !communityItemLoading" class="empty-admin">暂无社群内容。</p><div ref="communityItemRoot" class="infinite-scroll-box"><div v-for="item in communityItems" :key="item.id" class="admin-comment"><span><b>[{{ item.kind }}] {{ item.title }}</b><small>{{ item.author }} · {{ item.postCount }} 回复 · {{ item.memberCount }} 成员</small></span><button title="删除（含其回复）" @click="deleteCommunityItem(item)"><Trash2 :size="15" /></button></div><div ref="communityItemSentinel" class="infinite-sentinel"></div></div><p v-if="communityItemLoading" class="load-hint">加载更多社群内容...</p><p v-else-if="!communityItemHasMore && communityItems.length" class="load-hint muted">已加载全部 {{ communityItemTotal }} 条</p></section>
+        <section class="admin-panel"><div class="subheading"><h2><MessageCircle :size="17" /> 话题回复</h2><span>共 {{ communityPostTotal }} 条</span></div><p v-if="!communityPosts.length && !communityPostLoading" class="empty-admin">暂无回复。</p><div ref="communityPostRoot" class="infinite-scroll-box"><div v-for="item in communityPosts" :key="item.id" class="admin-comment"><span><b>{{ item.author }}</b><small>《{{ item.topicTitle }}》· {{ item.content }}</small></span><button title="删除回复" @click="deletePost(item)"><Trash2 :size="15" /></button></div><div ref="communityPostSentinel" class="infinite-sentinel"></div></div><p v-if="communityPostLoading" class="load-hint">加载更多回复...</p><p v-else-if="!communityPostHasMore && communityPosts.length" class="load-hint muted">已加载全部 {{ communityPostTotal }} 条回复</p></section>
       </div>
     </div>
 
     <!-- 标签管理 -->
     <div v-else-if="activeTab === 'genres'" class="reveal-up">
       <section class="admin-panel">
-        <div class="subheading"><h2><Tags :size="17" /> 标签维护</h2><span>共 {{ genres.length }} 个</span></div>
+        <div class="subheading"><h2><Tags :size="17" /> 标签维护</h2><span>共 {{ genreTotal }} 个</span></div>
         <div class="genre-create"><input v-model="genreName" placeholder="新标签名" @keyup.enter="createGenre" /><button class="primary-button" @click="createGenre"><Plus :size="15" /> 新增标签</button></div>
-        <div v-for="item in genres" :key="item.id" class="admin-comment"><span><b>{{ item.name }}</b><small>被 {{ item.count }} 部作品引用</small></span><span style="display:flex;gap:8px"><button title="改名" @click="renameGenre(item)"><Pencil :size="15" /></button><button title="删除（仅未被引用时）" @click="deleteGenre(item)"><Trash2 :size="15" /></button></span></div>
+        <div ref="genreRoot" class="infinite-scroll-box"><div v-for="item in genres" :key="item.id" class="admin-comment"><span><b>{{ item.name }}</b><small>被 {{ item.count }} 部作品引用</small></span><span style="display:flex;gap:8px"><button title="改名" @click="renameGenre(item)"><Pencil :size="15" /></button><button title="删除（仅未被引用时）" @click="deleteGenre(item)"><Trash2 :size="15" /></button></span></div><div ref="genreSentinel" class="infinite-sentinel"></div></div>
+        <p v-if="genreLoading" class="load-hint">加载更多标签...</p>
+        <p v-else-if="!genreHasMore && genres.length" class="load-hint muted">已加载全部 {{ genreTotal }} 个标签</p>
       </section>
     </div>
 

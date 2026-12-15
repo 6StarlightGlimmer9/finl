@@ -173,7 +173,7 @@ npm.cmd run dev
 - 片单：`GET /api/watchlist`、`POST /api/watchlist/{animeId}`、`DELETE /api/watchlist/{animeId}`
 - 漫评：`GET /api/reviews`、`POST /api/reviews`、`POST /api/reviews/{id}/like`
 - 社群：`GET /api/community?limit=12`、`GET /api/community/topics/{id}`、`POST /api/community/topics`、`POST /api/community/topics/{id}/posts`、`POST /api/community/groups/{id}/join`、`POST /api/community/events/{id}/signup`
-- 管理员（全部要求 `ADMIN` 作用域令牌）：`GET /api/admin/overview`、`GET /api/admin/analytics`、`GET /api/admin/users`、`DELETE /api/admin/users/{id}`、`GET /api/admin/comments`、`DELETE /api/admin/comments/{id}`、`GET /api/admin/reviews`、`DELETE /api/admin/reviews/{id}`、`GET /api/admin/community`、`DELETE /api/admin/community/{id}`、`DELETE /api/admin/community/posts/{id}`、`GET /api/admin/genres`、`POST /api/admin/genres`、`PUT /api/admin/genres/{id}`、`DELETE /api/admin/genres/{id}`、`POST /api/admin/anime`、`PUT /api/admin/anime/{id}`、`PUT /api/admin/anime/{id}/genres`
+- 管理员（全部要求 `ADMIN` 作用域令牌）：`GET /api/admin/overview`、`GET /api/admin/analytics`、`GET /api/admin/users`、`DELETE /api/admin/users/{id}`、`GET /api/admin/comments`、`DELETE /api/admin/comments/{id}`、`GET /api/admin/reviews`、`DELETE /api/admin/reviews/{id}`、`GET /api/admin/community`、`DELETE /api/admin/community/{id}`、`DELETE /api/admin/community/posts/{id}`、`GET /api/admin/genres`、`POST /api/admin/genres`、`PUT /api/admin/genres/{id}`、`DELETE /api/admin/genres/{id}`、`POST /api/admin/anime`、`PUT /api/admin/anime/{id}`、`PUT /api/admin/anime/{id}/genres`、`GET /api/admin/anime/page`、`GET /api/admin/community/items/page`、`GET /api/admin/community/posts/page`、`GET /api/admin/genres/page`
 
 ### 滚动分页（懒加载）
 
@@ -182,9 +182,9 @@ npm.cmd run dev
 分页接口均接受 `offset`（起始下标，默认 0）与 `limit`（每批条数，默认 10、最大 100），返回 `{ items, total, offset, hasMore }`。新增接口：
 
 - 公开（无需登录）：`GET /api/anime/page`（另支持 `mediaType`、`genre`、`status`、`keyword`、`sortBy` 筛选排序，并返回 `genres` 筛选栏集合）、`GET /api/anime/{id}/comments/page`、`GET /api/reviews/page`（支持 `sort`、`keyword`）、`GET /api/community/comments/page`、`GET /api/community/topics/{id}/posts/page`
-- 管理员（要求 `ADMIN` 作用域令牌）：`GET /api/admin/comments/page`、`GET /api/admin/reviews/page`、`GET /api/admin/users/page`
+- 管理员（要求 `ADMIN` 作用域令牌）：`GET /api/admin/comments/page`、`GET /api/admin/reviews/page`、`GET /api/admin/users/page`、`GET /api/admin/anime/page`、`GET /api/admin/community/items/page`、`GET /api/admin/community/posts/page`、`GET /api/admin/genres/page`
 
-管理端评论审核 / 漫评管理 / 用户管理 / 作品列表，以及主站番剧库 / 漫评 / 社群全站评论 / 话题回复 / 作品详情评论，均已接入上述分页接口。
+管理端评论审核 / 漫评管理 / 用户管理 / 作品列表，以及主站番剧库 / 漫评 / 社群全站评论 / 话题回复 / 作品详情评论，均已接入上述分页接口。管理端「社群管理」的两列（话题/小组/放映会 与 话题回复）各自使用独立滚动容器与哨兵加载；「标签管理」也改为滚动加载；「作品与图片」改用 `GET /api/admin/anime/page`（`mediaType` 默认 `ALL`），因此番剧与电影都会出现在列表中，而公开的 `GET /api/anime/page` 仍默认只返回番剧，行为不变。数据概览 / 数据洞察是统计聚合，保持一次性加载。
 
 ### 用户封禁与禁言
 

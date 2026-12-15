@@ -29,7 +29,8 @@ const showsList = useInfiniteList({
     + `&status=${encodeURIComponent(status.value)}&keyword=${encodeURIComponent(keyword.value.trim())}`
     + `&sortBy=${sortBy.value}&offset=${offset}&limit=${limit}`
   ).then(result => {
-    if (Array.isArray(result.genres)) genres.value = result.genres
+    // 筛选栏标签只在首次加载时初始化，后续翻页/筛选不再覆盖，避免标签顺序抖动
+    if (Array.isArray(result.genres) && genres.value.length <= 1) genres.value = result.genres
     return {
       ...result,
       items: (result.items || []).map(item => ({
